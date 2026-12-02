@@ -94,7 +94,7 @@
     {% for card in matrizes_cards %}
     <a href="?unidade_id={{ unidade_selecionada_id }}&matriz_id={{ card.matriz.id }}"
        title="Abrir alocação de {{ card.nome_exibicao }} ({{ card.turno_display }})"
-       class="group flex flex-col justify-between bg-white rounded-2xl shadow-sm border border-slate-200/80 hover:border-[#025c9f] hover:shadow-md hover:-translate-y-0.5 transition-all p-5 min-h-[220px] sm:aspect-square cursor-pointer">
+       class="ac-matrix-card group flex flex-col justify-between bg-white rounded-2xl shadow-sm border border-slate-200/80 hover:border-[#025c9f] hover:shadow-md hover:-translate-y-0.5 transition-all p-5 min-h-[220px] cursor-pointer">
       <div>
         <div class="flex items-start justify-between gap-2 mb-3">
           <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-black uppercase tracking-wider
@@ -146,13 +146,13 @@
         </div>
 
         <div>
-          <div class="flex items-center justify-between text-[11px] font-bold mb-1">
+          <div class="flex items-center justify-between text-[11px] font-bold mb-1.5">
             <span class="text-slate-500">Carga preenchida</span>
-            <span class="{% if card.completa %}text-emerald-700{% else %}text-[#025c9f]{% endif %}">{{ card.percentual }}%</span>
+            <span style="color: {% if card.completa %}#047857{% else %}#025c9f{% endif %};">{{ card.percentual }}%</span>
           </div>
-          <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+          <div class="w-full h-3 rounded-full overflow-hidden" style="height: 10px; background-color: #f1f5f9;">
             <div class="h-full rounded-full transition-all"
-                 style="width: {{ card.percentual }}%; background-color: {% if card.completa %}#10b981{% else %}#025c9f{% endif %};"></div>
+                 style="width: {{ card.percentual }}%; height: 100%; background-color: {% if card.completa %}#10b981{% else %}#025c9f{% endif %};"></div>
           </div>
         </div>
       </div>
@@ -246,7 +246,7 @@
         </thead>
         <tbody class="divide-y divide-slate-100">
           {% for comp in item.componentes %}
-          <tr class="hover:bg-slate-50 transition-colors" id="row-comp-{{ comp.id }}" data-qtd="{{ comp.quantidade_turmas }}" data-periodo="{{ comp.periodo|default:'' }}">
+          <tr class="hover:bg-slate-50 transition-colors" id="row-comp-{{ comp.id }}" data-qtd="{{ comp.quantidade_turmas }}" data-periodo="{{ comp.periodo|default:'' }}" data-ha="{{ comp.ha_semanal|stringformat:'.2f' }}">
             <td class="px-4 py-3 text-center font-bold text-slate-700" data-label="Período">{{ comp.periodo|default:"-" }}</td>
             <td class="px-4 py-3 font-mono text-xs text-slate-500" data-label="Código">{{ comp.codigo|default:"-" }}</td>
             <td class="px-4 py-3 font-bold text-slate-800">

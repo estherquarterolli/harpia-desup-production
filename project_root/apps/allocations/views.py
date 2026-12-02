@@ -226,7 +226,11 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
                     (c.carga_horaria or 0) for c in componentes
                     if c.status != MatrixComponent.StatusChoices.NAO_OFERECIDA
                 )
-                if qtd_ofertados > 0:
+                if ha_total > 0:
+                    percentual = round((ha_alocada / ha_total) * 100)
+                    if qtd_pendentes > 0 and percentual == 100:
+                        percentual = 99
+                elif qtd_ofertados > 0:
                     percentual = round((qtd_preenchidos / qtd_ofertados) * 100)
                     if qtd_pendentes > 0 and percentual == 100:
                         percentual = 99
