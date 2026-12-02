@@ -294,16 +294,9 @@
   chk.addEventListener('change', carga); carga();
   var chkRat = document.getElementById('id_vem_com_rat');
   var boxRat = document.getElementById('rat-campos');
-  var blocoRat = document.getElementById('rat-ingresso-bloco');
-  var nivelOrigem = document.getElementById('id_nivel_ensino_origem');
-  if (chkRat && boxRat && blocoRat) {
+  if (chkRat && boxRat) {
     var rat = function () { boxRat.style.display = chkRat.checked ? '' : 'none'; };
-    var disponibilidadeRat = function () {
-      blocoRat.style.display = (!nivelOrigem || nivelOrigem.value === 'MEDIO' || chkRat.checked) ? '' : 'none';
-    };
     chkRat.addEventListener('change', rat); rat();
-    if (nivelOrigem) nivelOrigem.addEventListener('change', disponibilidadeRat);
-    disponibilidadeRat();
   }
   botoes.forEach(function (b) { b.addEventListener('click', function () { abrir(b.dataset.tab); }); });
   // Se a validação falhou, abre a aba que contém o primeiro erro.
