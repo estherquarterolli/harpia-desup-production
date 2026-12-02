@@ -18,7 +18,7 @@ class EstadosAlocacaoTests(AlocacaoE2EBase):
     def test_inicial_cinza_sem_gravar_alocacao_ou_carencia(self):
         self.client.force_login(self.coord_a)
         for _ in range(2):
-            pagina = self.client.get(self.url_tela)
+            pagina = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
             self.assertContains(pagina, 'data-current-id="NAO_INFORMADO"')
         html = self._slot()
         self.assertIn('placeholder="Não informado"', html)
@@ -49,7 +49,7 @@ class EstadosAlocacaoTests(AlocacaoE2EBase):
         self.assertIn('data-current-id="SEM_PROFESSOR"', html)
         self.assertIn('ac-state-carencia', html)
         self.assertIn('placeholder="Sem professor"', html)
-        pagina = self.client.get(self.url_tela)
+        pagina = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
         self.assertContains(pagina, f'data-linha-id="{linha.pk}"\n       data-current-id="SEM_PROFESSOR"')
         self.assertTrue(componente_pendente(self.comp_algoritmos, [linha]))
 

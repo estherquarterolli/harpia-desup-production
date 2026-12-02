@@ -102,9 +102,13 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
         # TODAS as unidades. Além de confuso, era o principal pico de memória/DOM.
         if not unidade_id:
             context.update({
+                'modo_matrizes': True,
+                'matrizes_cards': [],
                 'matrizes_data': [],
+                'matriz_selecionada': None,
                 'alocacao_curricular_preenchida': False,
                 'componentes_sem_docente': 0,
+                'outros_componentes_sem_docente': 0,
                 'alocacao_aprovada': False,
             })
             context.update(build_window_lock_context(
@@ -150,43 +154,119 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
             if services.componente_pendente(componente_unidade, componente_unidade.linhas_carregadas):
                 componentes_sem_docente += 1
 
-        paginator = Paginator(matrizes_vigentes, 3)
-        page_obj = paginator.get_page(self.request.GET.get('page'))
+        matriz_id_param = (self.request.GET.get('matriz_id') or '').strip()
+        matriz_selecionada = (
+            matrizes_vigentes.filter(pk=int(matriz_id_param)).first()
+            if matriz_id_param.isdigit() else None
+        )
 
-        cargos_diretivos = _cargos_diretivos_vigentes()
-        docentes_da_tela = {
-            linha.docente_id
-            for matriz in page_obj.object_list
-            for componente in matriz.componentes_carregados
-            for linha in componente.linhas_carregadas
-        }
-        outras_unidades = _ids_de_outra_unidade(docentes_da_tela, unidade_id)
         matrizes_data = []
-        for matriz in page_obj.object_list:
-            for componente in matriz.componentes_carregados:
-                componente.pendente_alocacao = services.componente_pendente(
-                    componente, componente.linhas_carregadas
-                )
+        matrizes_cards = []
+        periodos_disponiveis = []
+        outros_componentes_sem_docente = componentes_sem_docente
+
+        if matriz_selecionada:
+            cargos_diretivos = _cargos_diretivos_vigentes()
+            docentes_da_tela = {
+                linha.docente_id
+                for componente in matriz_selecionada.componentes_carregados
+                for linha in componente.linhas_carregadas
+            }
+            outras_unidades = _ids_de_outra_unidade(docentes_da_tela, unidade_id)
+            pendentes_matriz = 0
+            periodos_set = set()
+            for componente in matriz_selecionada.componentes_carregados:
+                pendente = services.componente_pendente(componente, componente.linhas_carregadas)
+                componente.pendente_alocacao = pendente
+                if pendente:
+                    pendentes_matriz += 1
+                if componente.periodo:
+                    periodos_set.add(componente.periodo)
                 for linha in componente.linhas_carregadas:
                     linha.cargo_diretivo = cargos_diretivos.get(linha.docente_id, '')
                     linha.outra_unidade = linha.docente_id in outras_unidades
-            matrizes_data.append({
-                'matriz': matriz,
-                'componentes': matriz.componentes_carregados,
-            })
 
+            outros_componentes_sem_docente = max(0, componentes_sem_docente - pendentes_matriz)
+            periodos_disponiveis = sorted(
+                periodos_set,
+                key=lambda p: (0, int(p)) if str(p).isdigit() else (1, str(p)),
+            )
+            matrizes_data = [{
+                'matriz': matriz_selecionada,
+                'componentes': matriz_selecionada.componentes_carregados,
+            }]
+            context['modo_matrizes'] = False
+            context['is_paginated'] = False
+        else:
+            paginator = Paginator(matrizes_vigentes, 9)
+            page_obj = paginator.get_page(self.request.GET.get('page'))
+            for matriz in page_obj.object_list:
+                componentes = matriz.componentes_carregados
+                qtd_total = len(componentes)
+                qtd_nao_oferecidos = sum(
+                    1 for c in componentes
+                    if c.status == MatrixComponent.StatusChoices.NAO_OFERECIDA
+                )
+                qtd_ofertados = qtd_total - qtd_nao_oferecidos
+                qtd_pendentes = sum(
+                    1 for c in componentes
+                    if services.componente_pendente(c, c.linhas_carregadas)
+                )
+                qtd_preenchidos = qtd_ofertados - qtd_pendentes
+                ha_total = sum(
+                    c.ha_semanal for c in componentes
+                    if c.status != MatrixComponent.StatusChoices.NAO_OFERECIDA
+                )
+                ha_alocada = sum(
+                    c.ha_semanal for c in componentes
+                    if c.status != MatrixComponent.StatusChoices.NAO_OFERECIDA
+                    and not services.componente_pendente(c, c.linhas_carregadas)
+                )
+                ch_total = sum(
+                    (c.carga_horaria or 0) for c in componentes
+                    if c.status != MatrixComponent.StatusChoices.NAO_OFERECIDA
+                )
+                if qtd_ofertados > 0:
+                    percentual = round((qtd_preenchidos / qtd_ofertados) * 100)
+                    if qtd_pendentes > 0 and percentual == 100:
+                        percentual = 99
+                elif qtd_total > 0:
+                    percentual = 100
+                else:
+                    percentual = 0
+                matrizes_cards.append({
+                    'matriz': matriz,
+                    'nome_exibicao': matriz.nome or (f'Matriz - {matriz.curso.sigla}' if matriz.curso_id else 'Matriz'),
+                    'turno_display': matriz.get_turno_display() if matriz.turno else 'Sem turno',
+                    'total_componentes': qtd_total,
+                    'ofertados': qtd_ofertados,
+                    'preenchidos': qtd_preenchidos,
+                    'pendentes': qtd_pendentes,
+                    'nao_oferecidos': qtd_nao_oferecidos,
+                    'ha_total': ha_total,
+                    'ha_alocada': ha_alocada,
+                    'ch_total': ch_total,
+                    'percentual': percentual,
+                    'completa': qtd_total > 0 and qtd_pendentes == 0,
+                })
+            context['modo_matrizes'] = True
+            context['page_obj'] = page_obj
+            context['paginator'] = paginator
+            context['is_paginated'] = page_obj.has_other_pages()
+            context['querystring'] = f'unidade_id={unidade_id}'
+
+        context['matrizes_cards'] = matrizes_cards
         context['matrizes_data'] = matrizes_data
+        context['matriz_selecionada'] = matriz_selecionada
+        context['periodos_disponiveis'] = periodos_disponiveis
         context['alocacao_curricular_preenchida'] = total_componentes > 0 and componentes_sem_docente == 0
         context['componentes_sem_docente'] = componentes_sem_docente
-        context['page_obj'] = page_obj
-        context['paginator'] = paginator
-        context['is_paginated'] = page_obj.has_other_pages()
-        context['querystring'] = f'unidade_id={unidade_id}'
+        context['outros_componentes_sem_docente'] = outros_componentes_sem_docente
 
         # Estado do botão "Aprovar Alocação": aprovado quando todas as matrizes da
         # unidade (que têm CourseUnit) já têm o consolidado APROVADO no semestre.
         alocacao_aprovada = False
-        if unidade_id and matrizes_data:
+        if unidade_id and matrizes_vigentes.exists():
             from apps.allocations.models import AlocacaoCurricular
             from apps.courses.models import CourseUnit
             semestre = _semestre_atual()
