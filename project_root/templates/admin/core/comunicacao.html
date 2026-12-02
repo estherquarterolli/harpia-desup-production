@@ -40,5 +40,116 @@
       <button type="submit" class="bg-primary-600 text-white rounded-default px-4 py-2 font-semibold">Salvar silenciamento global</button>
     </form>
   </section>
+  <section class="rounded-default border border-base-200 bg-white p-6 space-y-4 dark:border-base-800 dark:bg-base-900">
+    <h2 class="text-lg font-semibold">Enviar comunicado por e-mail às unidades</h2>
+    <p class="text-sm">Envia um e-mail pelo remetente institucional <strong>{{ email_remetente }}</strong> para os coordenadores ativos das unidades (em cópia oculta).</p>
+    <form method="post" action="{{ admin_url }}" class="space-y-4" id="form-enviar-email-unidades">
+      {% csrf_token %}
+      <input type="hidden" name="acao" value="enviar_email">
+      <input type="hidden" name="usuario" value="{{ usuario_selecionado.pk }}">
+      {{ email_form.non_field_errors }}
+
+      <div class="space-y-2">
+        <span class="block font-semibold text-sm">{{ email_form.modo_envio.label }}</span>
+        {{ email_form.modo_envio.errors }}
+        <div class="flex flex-wrap gap-4">
+          {% for radio in email_form.modo_envio %}
+          <label class="flex items-center gap-2 text-sm cursor-pointer">{{ radio.tag }} <span>{{ radio.choice_label }}</span></label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div id="email-unidades-box" class="space-y-3 rounded-default border border-base-200 p-4 dark:border-base-700" {% if email_form.modo_envio.value != 'selecionadas' %}style="display:none"{% endif %}>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="font-semibold text-sm">{{ email_form.unidades.label }}</span>
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="search" id="filtro-unidades-email" placeholder="Filtrar unidade..." class="rounded-default border border-base-200 px-3 py-1.5 text-sm dark:border-base-700 dark:bg-base-900">
+            <button type="button" id="btn-selecionar-unidades-visiveis" class="rounded-default border border-base-200 px-3 py-1.5 text-xs dark:border-base-700">Selecionar visíveis</button>
+            <button type="button" id="btn-limpar-unidades-email" class="rounded-default border border-base-200 px-3 py-1.5 text-xs dark:border-base-700">Limpar</button>
+          </div>
+        </div>
+        {{ email_form.unidades.errors }}
+        <div class="max-h-64 overflow-y-auto space-y-2" id="lista-unidades-email">
+          {% for checkbox in email_form.unidades %}
+          <label class="flex items-center gap-2 text-sm unidade-email-item" data-label="{{ checkbox.choice_label|lower }}">{{ checkbox.tag }} <span>{{ checkbox.choice_label }}</span></label>
+          {% empty %}
+          <p class="text-sm">Nenhuma unidade ativa cadastrada.</p>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="space-y-2">
+        <label for="{{ email_form.assunto.id_for_label }}" class="block font-semibold text-sm">{{ email_form.assunto.label }}</label>
+        {{ email_form.assunto.errors }}
+        <input type="text" name="{{ email_form.assunto.html_name }}" id="{{ email_form.assunto.id_for_label }}" value="{{ email_form.assunto.value|default:'' }}" maxlength="150" required class="w-full rounded-default border border-base-200 p-2 text-sm dark:border-base-700 dark:bg-base-900">
+      </div>
+
+      <div class="space-y-2">
+        <label for="{{ email_form.mensagem.id_for_label }}" class="block font-semibold text-sm">{{ email_form.mensagem.label }}</label>
+        {{ email_form.mensagem.errors }}
+        <textarea name="{{ email_form.mensagem.html_name }}" id="{{ email_form.mensagem.id_for_label }}" rows="6" required class="w-full rounded-default border border-base-200 p-2 text-sm dark:border-base-700 dark:bg-base-900">{{ email_form.mensagem.value|default:'' }}</textarea>
+      </div>
+
+      <button type="submit" class="bg-primary-600 text-white rounded-default px-4 py-2 font-semibold">Enviar e-mail</button>
+    </form>
+  </section>
 </div>
+<script>
+(function () {
+  const form = document.getElementById('form-enviar-email-unidades');
+  if (!form) return;
+  const box = document.getElementById('email-unidades-box');
+  const filtro = document.getElementById('filtro-unidades-email');
+  const items = Array.from(document.querySelectorAll('#lista-unidades-email .unidade-email-item'));
+  const radios = form.querySelectorAll('input[name="{{ email_form.modo_envio.html_name }}"]');
+
+  function atualizarModo() {
+    const selecionado = form.querySelector('input[name="{{ email_form.modo_envio.html_name }}"]:checked');
+    box.style.display = selecionado && selecionado.value === 'selecionadas' ? '' : 'none';
+  }
+  radios.forEach((r) => r.addEventListener('change', atualizarModo));
+  atualizarModo();
+
+  if (filtro) {
+    filtro.addEventListener('input', function () {
+      const termo = filtro.value.trim().toLowerCase();
+      items.forEach((el) => {
+        el.style.display = !termo || el.dataset.label.includes(termo) ? '' : 'none';
+      });
+    });
+  }
+
+  const btnTodas = document.getElementById('btn-selecionar-unidades-visiveis');
+  const btnLimpar = document.getElementById('btn-limpar-unidades-email');
+  if (btnTodas) {
+    btnTodas.addEventListener('click', function () {
+      items.forEach((el) => {
+        if (el.style.display !== 'none') {
+          const cb = el.querySelector('input[type="checkbox"]');
+          if (cb) cb.checked = true;
+        }
+      });
+    });
+  }
+  if (btnLimpar) {
+    btnLimpar.addEventListener('click', function () {
+      items.forEach((el) => {
+        const cb = el.querySelector('input[type="checkbox"]');
+        if (cb) cb.checked = false;
+      });
+    });
+  }
+
+  form.addEventListener('submit', function (event) {
+    const selecionado = form.querySelector('input[name="{{ email_form.modo_envio.html_name }}"]:checked');
+    const modo = selecionado ? selecionado.value : 'todas';
+    const msg = modo === 'todas'
+      ? 'Confirmar envio de e-mail para TODAS as unidades ativas?'
+      : 'Confirmar envio de e-mail para as unidades selecionadas?';
+    if (!window.confirm(msg)) {
+      event.preventDefault();
+    }
+  });
+})();
+</script>
 {% endblock %}
