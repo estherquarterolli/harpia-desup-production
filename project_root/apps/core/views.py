@@ -410,51 +410,101 @@ class UnidadeListView(UnidadeBaseView, ListView):
     def _anexar_preenchimento(unidades):
         """Anexa `unidade.preenchimento` (dict) a cada unidade da página.
 
-        % de preenchimento = horas em sala já cumpridas ÷ horas em sala esperadas dos
-        professores ATIVOS vinculados à unidade. A mesma conta da "% alocado" da
-        lista de professores: horas alocadas + justificadas + redução da equipe
-        diretiva, limitadas à meta de cada professor, para que um professor com
-        excesso de horas não compense a falta de outro. Professor readaptado vigente
-        não tem meta e fica fora da conta. Quem atua em mais de uma unidade conta em
-        cada uma delas, como no indicador de conformidade do painel da DESUP.
+        O preenchimento e a carga são estruturados por componentes curriculares
+        ofertados nas matrizes vigentes vinculadas à unidade (excluindo
+        `NAO_OFERECIDA`), preservando os professores alocados a cada componente
+        no semestre atual sem duplicar contagem em matrizes compartilhadas.
         """
-        from apps.professors.models import Professor
-        from apps.professors.views import enriquecer_professores_com_carga
+        from django.db.models import Prefetch
+        from apps.allocations.models import AlocacaoTurmaDocente
+        from apps.allocations.services import componente_pendente, semestre_atual
+        from apps.courses.models import MatrixComponent
 
         unidades = list(unidades)
         ids = {unidade.pk for unidade in unidades}
         acumulado = {
-            pk: {'meta': 0.0, 'feito': 0.0, 'professores': 0, 'completos': 0} for pk in ids
+            pk: {
+                'meta': 0.0,
+                'feito': 0.0,
+                'componentes': 0,
+                'completos': 0,
+                'detalhes_componentes': [],
+            }
+            for pk in ids
         }
         if ids:
-            professores = list(
-                Professor.objects.filter(status=Professor.StatusChoices.ATIVO)
-                .filter(Q(unidades__id__in=ids) | Q(unidade_principal_id__in=ids))
-                .select_related('tipo_contrato')
-                .prefetch_related('unidades', 'ocupacoes_diretivas', 'readaptacoes', 'excecoes_carga')
+            semestre = semestre_atual()
+            linhas_qs = (
+                AlocacaoTurmaDocente.objects.filter(
+                    alocacao_curricular__semestre=semestre,
+                    alocacao_curricular__unidade_id__in=ids,
+                )
+                .select_related('docente', 'alocacao_curricular')
+                .order_by('pk')
+            )
+            componentes = (
+                MatrixComponent.objects.filter(
+                    matriz__is_vigente=True,
+                    matriz__unidades__id__in=ids,
+                )
+                .exclude(status=MatrixComponent.StatusChoices.NAO_OFERECIDA)
+                .select_related('matriz', 'matriz__curso', 'componente_curricular')
+                .prefetch_related(
+                    'matriz__unidades',
+                    Prefetch('alocacoes_turma_docente', queryset=linhas_qs, to_attr='linhas_unidades'),
+                )
                 .distinct()
             )
-            enriquecer_professores_com_carga(professores)
-            for prof in professores:
-                meta = 0.0 if prof.readaptado_vigente else float(prof.meta_horas_base_sala)
-                if meta <= 0:
-                    continue
-                feito = min(float(prof.soma_horas), meta)
-                vinculadas = {u.pk for u in prof.unidades.all()}
-                if prof.unidade_principal_id:
-                    vinculadas.add(prof.unidade_principal_id)
-                for unidade_id in vinculadas & ids:
-                    dados = acumulado[unidade_id]
-                    dados['meta'] += meta
-                    dados['feito'] += feito
-                    dados['professores'] += 1
-                    if feito >= meta:
+            vistos_unidade_comp = set()
+            for comp in componentes:
+                ch = float(comp.ch_semanal or 0)
+                curso_sigla = comp.matriz.curso.sigla if comp.matriz.curso_id else ''
+                turno_label = comp.matriz.get_turno_display() if comp.matriz.turno else ''
+                for unidade in comp.matriz.unidades.all():
+                    uid = unidade.pk
+                    if uid not in ids or (uid, comp.pk) in vistos_unidade_comp:
+                        continue
+                    vistos_unidade_comp.add((uid, comp.pk))
+                    linhas_unidade = [
+                        linha
+                        for linha in comp.linhas_unidades
+                        if linha.alocacao_curricular.unidade_id == uid
+                    ]
+                    completo = not componente_pendente(comp, linhas_unidade)
+                    docentes_unicos = []
+                    vistos_doc = set()
+                    for linha in linhas_unidade:
+                        if linha.docente_id and linha.docente_id not in vistos_doc:
+                            vistos_doc.add(linha.docente_id)
+                            docentes_unicos.append({
+                                'id': linha.docente_id,
+                                'nome': linha.docente.nome,
+                                'id_funcional': linha.docente.id_funcional,
+                            })
+                    dados = acumulado[uid]
+                    dados['componentes'] += 1
+                    dados['meta'] += ch
+                    if completo:
                         dados['completos'] += 1
+                        dados['feito'] += ch
+                    dados['detalhes_componentes'].append({
+                        'nome': comp.nome_disciplina,
+                        'codigo': comp.codigo,
+                        'curso': curso_sigla,
+                        'turno': turno_label,
+                        'ch_semanal': ch,
+                        'completo': completo,
+                        'professores': docentes_unicos,
+                    })
 
         for unidade in unidades:
             dados = acumulado[unidade.pk]
+            dados['detalhes_componentes'].sort(key=lambda item: (item['completo'], item['curso'], item['nome']))
             if dados['meta'] > 0:
                 pct = round(dados['feito'] / dados['meta'] * 100, 1)
+                tom = '#059669' if pct >= 100 else '#0284c7' if pct >= 70 else '#d97706' if pct >= 40 else '#dc2626'
+            elif dados['componentes'] > 0:
+                pct = round(dados['completos'] / dados['componentes'] * 100, 1)
                 tom = '#059669' if pct >= 100 else '#0284c7' if pct >= 70 else '#d97706' if pct >= 40 else '#dc2626'
             else:
                 pct, tom = None, '#94a3b8'
@@ -463,10 +513,11 @@ class UnidadeListView(UnidadeBaseView, ListView):
                 # Texto puro: evita a vírgula decimal do pt-BR dentro do CSS/ARIA.
                 'largura_css': '0' if pct is None else f'{min(max(pct, 0), 100):.1f}',
                 'cor': tom,
-                'professores': dados['professores'],
+                'componentes': dados['componentes'],
                 'completos': dados['completos'],
                 'horas_feitas': round(dados['feito'], 1),
                 'horas_meta': round(dados['meta'], 1),
+                'detalhes_componentes': dados['detalhes_componentes'],
             }
 
 
@@ -1384,7 +1435,7 @@ class SolicitacaoProfessorExternoDesupView(DesupPrioridade1Mixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         from django.core.paginator import Paginator
-        from .models import SolicitacaoProfessorExterno, Unidade
+        from .models import ExcecaoCargaUnidade, SolicitacaoProfessorExterno, Unidade
         from apps.professors.models import Professor, filtro_vinculo_empregaticio
 
         ctx = super().get_context_data(**kwargs)
@@ -1392,31 +1443,115 @@ class SolicitacaoProfessorExternoDesupView(DesupPrioridade1Mixin, TemplateView):
         unidade_id = self.request.GET.get('unidade_id', '')
         tipo = self.request.GET.get('tipo', '')
         vinculo = self.request.GET.get('vinculo', '')
-        qs = SolicitacaoProfessorExterno.objects.select_related(
+
+        qs_externa = SolicitacaoProfessorExterno.objects.select_related(
             'professor', 'unidade_solicitante', 'unidade_origem', 'solicitado_por', 'decidido_por'
         )
+        qs_rat = ExcecaoCargaUnidade.objects.filter(ingresso_externo=False).select_related(
+            'professor', 'unidade', 'solicitado_por', 'decidido_por'
+        )
+
         if status in SolicitacaoProfessorExterno.StatusChoices.values:
-            qs = qs.filter(status=status)
-        if tipo in SolicitacaoProfessorExterno.TipoChoices.values:
-            qs = qs.filter(tipo=tipo)
+            qs_externa = qs_externa.filter(status=status)
+            qs_rat = qs_rat.filter(status=status)
+
+        if tipo == 'RAT':
+            qs_externa = qs_externa.none()
+        elif tipo == 'OUTRAS':
+            qs_rat = qs_rat.none()
+        elif tipo in SolicitacaoProfessorExterno.TipoChoices.values:
+            qs_externa = qs_externa.filter(tipo=tipo)
+            qs_rat = qs_rat.none()
+
         if unidade_id.isdigit():
-            qs = qs.filter(unidade_solicitante_id=unidade_id)
+            qs_externa = qs_externa.filter(unidade_solicitante_id=unidade_id)
+            qs_rat = qs_rat.filter(unidade_id=unidade_id)
         if vinculo in dict(Professor.VinculoEmpregaticioChoices.choices):
-            qs = qs.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
-        totais = dict(
+            qs_externa = qs_externa.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
+            qs_rat = qs_rat.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
+
+        itens = [
+            {
+                'categoria': 'EXTERNA',
+                'is_rat': False,
+                'pk': s.pk,
+                'modal_id': f'modalSolicitacao{s.pk}',
+                'nome_professor': s.nome_professor,
+                'professor_id': s.professor_id,
+                'professor_id_funcional': s.professor.id_funcional if s.professor_id else s.professor_id_funcional,
+                'tipo': s.tipo,
+                'tipo_display': s.get_tipo_display(),
+                'unidade_origem': s.unidade_origem,
+                'unidade_solicitante': s.unidade_solicitante,
+                'semestre': s.semestre,
+                'horas_adicionais': None,
+                'data_inicio': None,
+                'data_fim': None,
+                'status': s.status,
+                'status_display': s.get_status_display(),
+                'criado_em': s.criado_em,
+                'justificativa': s.justificativa,
+                'solicitado_por': s.solicitado_por,
+                'motivo_decisao': s.motivo_decisao,
+                'decidido_por': s.decidido_por,
+                'decidido_em': s.decidido_em,
+            }
+            for s in qs_externa
+        ] + [
+            {
+                'categoria': 'RAT',
+                'is_rat': True,
+                'pk': e.pk,
+                'modal_id': f'modalSolicitacaoRat{e.pk}',
+                'nome_professor': e.professor.nome if e.professor_id else e.unidade.sigla,
+                'professor_id': e.professor_id,
+                'professor_id_funcional': e.professor.id_funcional if e.professor_id else '',
+                'tipo': 'RAT',
+                'tipo_display': 'RAT',
+                'unidade_origem': None,
+                'unidade_solicitante': e.unidade,
+                'semestre': '',
+                'horas_adicionais': e.horas_adicionais,
+                'data_inicio': e.data_inicio,
+                'data_fim': e.data_fim,
+                'status': e.status,
+                'status_display': e.get_status_display(),
+                'criado_em': e.criado_em,
+                'justificativa': e.justificativa,
+                'solicitado_por': e.solicitado_por,
+                'motivo_decisao': e.motivo_decisao,
+                'decidido_por': e.decidido_por,
+                'decidido_em': e.decidido_em,
+            }
+            for e in qs_rat
+        ]
+        itens.sort(key=lambda item: (item['criado_em'], item['pk']), reverse=True)
+
+        totais_ext = dict(
             SolicitacaoProfessorExterno.objects.values_list('status').annotate(n=Count('pk'))
         )
+        totais_rat = dict(
+            ExcecaoCargaUnidade.objects.filter(ingresso_externo=False)
+            .values_list('status')
+            .annotate(n=Count('pk'))
+        )
         Status = SolicitacaoProfessorExterno.StatusChoices
+        tipo_choices = [
+            ('RAT', 'Apenas solicitações de RAT'),
+            ('OUTRAS', 'Apenas outras solicitações'),
+            (SolicitacaoProfessorExterno.TipoChoices.CESSAO, SolicitacaoProfessorExterno.TipoChoices.CESSAO.label),
+            (SolicitacaoProfessorExterno.TipoChoices.CADASTRO, SolicitacaoProfessorExterno.TipoChoices.CADASTRO.label),
+        ]
         ctx.update({
             'kpis': [
-                {'rotulo': 'Pendentes', 'valor': totais.get(Status.PENDENTE, 0), 'tom': 'ambar', 'icone': 'ph-clock'},
-                {'rotulo': 'Aprovadas', 'valor': totais.get(Status.APROVADA, 0), 'tom': 'verde', 'icone': 'ph-check-circle'},
-                {'rotulo': 'Recusadas', 'valor': totais.get(Status.RECUSADA, 0), 'tom': 'vermelho', 'icone': 'ph-x-circle'},
+                {'rotulo': 'Pendentes', 'valor': totais_ext.get(Status.PENDENTE, 0) + totais_rat.get(Status.PENDENTE, 0), 'tom': 'ambar', 'icone': 'ph-clock'},
+                {'rotulo': 'Aprovadas', 'valor': totais_ext.get(Status.APROVADA, 0) + totais_rat.get(Status.APROVADA, 0), 'tom': 'verde', 'icone': 'ph-check-circle'},
+                {'rotulo': 'Recusadas', 'valor': totais_ext.get(Status.RECUSADA, 0) + totais_rat.get(Status.RECUSADA, 0), 'tom': 'vermelho', 'icone': 'ph-x-circle'},
             ],
-            'solicitacoes': Paginator(qs, 25).get_page(self.request.GET.get('page')),
+            'solicitacoes': Paginator(itens, 25).get_page(self.request.GET.get('page')),
             'unidades': Unidade.objects.filter(status=True).order_by('nome'),
             'status_choices': SolicitacaoProfessorExterno.StatusChoices.choices,
-            'tipo_choices': SolicitacaoProfessorExterno.TipoChoices.choices,
+            'tipo_choices': tipo_choices,
             'filtro_status': status,
             'filtro_tipo': tipo,
             'filtro_unidade': unidade_id,
@@ -1501,7 +1636,7 @@ class AlertasCargaDesupView(DesupPrioridade1Mixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         from django.utils import timezone
-        from .models import ExcecaoCargaUnidade, ReadaptacaoProfessor, Unidade
+        from .models import ReadaptacaoProfessor, Unidade
         from .forms import ReadaptacaoProfessorEdicaoForm, ReadaptacaoProfessorForm
         from .priority1 import obter_resumo_prioridade1
         from apps.professors.models import Professor, filtro_vinculo_empregaticio
@@ -1527,17 +1662,12 @@ class AlertasCargaDesupView(DesupPrioridade1Mixin, TemplateView):
             vinculo=vinculo or None,
         )
         readaptacoes = ReadaptacaoProfessor.objects.select_related('professor').order_by('-data_inicio')
-        excecoes = ExcecaoCargaUnidade.objects.filter(
-            status=ExcecaoCargaUnidade.StatusChoices.PENDENTE
-        ).select_related('unidade', 'professor', 'solicitado_por')
         if unidade_id.isdigit():
             readaptacoes = readaptacoes.filter(
                 Q(professor__unidades__id=unidade_id) | Q(professor__unidade_principal_id=unidade_id)
             ).distinct()
-            excecoes = excecoes.filter(unidade_id=unidade_id)
         if vinculo:
             readaptacoes = readaptacoes.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
-            excecoes = excecoes.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
         readaptacoes = list(readaptacoes[:100])
         ctx.update({
             'resumo_p1': resumo,
@@ -1552,7 +1682,6 @@ class AlertasCargaDesupView(DesupPrioridade1Mixin, TemplateView):
                 for item in readaptacoes
             ],
             'readaptacoes': readaptacoes,
-            'excecoes_pendentes': excecoes[:100],
             'unidades': Unidade.objects.filter(status=True).order_by('nome'),
             'cursos': cursos_filtro,
             'filtro_unidade': unidade_id,
@@ -1691,10 +1820,16 @@ class ExcecaoCargaDecidirView(DesupPrioridade1Mixin, View):
         from .forms import DecisaoExcecaoCargaForm
         from .services import decidir_excecao_carga
 
+        destino = request.POST.get('next', '')
+        destino_valido = destino and url_has_allowed_host_and_scheme(
+            destino,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        )
         form = DecisaoExcecaoCargaForm(request.POST)
         if not form.is_valid():
             messages.error(request, 'Revise a decisão e informe o motivo quando necessário.')
-            return redirect('core:alertas_carga_desup')
+            return HttpResponseRedirect(destino) if destino_valido else redirect('core:solicitacao_professor_list')
         try:
             excecao = decidir_excecao_carga(
                 request=request,
@@ -1706,7 +1841,7 @@ class ExcecaoCargaDecidirView(DesupPrioridade1Mixin, View):
             messages.error(request, ' '.join(exc.messages))
         else:
             messages.success(request, f'Solicitação de RAT {excecao.get_status_display().lower()} com sucesso.')
-        return redirect('core:alertas_carga_desup')
+        return HttpResponseRedirect(destino) if destino_valido else redirect('core:solicitacao_professor_list')
 
 
 # ---------------------------------------------------------------------------

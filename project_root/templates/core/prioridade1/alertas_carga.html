@@ -37,7 +37,6 @@
   <nav class="flex gap-1 overflow-x-auto rounded-2xl border border-white bg-white/80 p-1 shadow-[0_8px_30px_rgba(2,92,159,0.08)]" role="tablist" aria-label="Seções">
     <button type="button" role="tab" data-aba="visao" class="aba-btn flex min-h-11 min-w-max flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 text-sm font-black"><i class="ph ph-chart-bar text-lg"></i>Visão geral</button>
     <button type="button" role="tab" data-aba="readaptacoes" class="aba-btn flex min-h-11 min-w-max flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 text-sm font-black"><i class="ph ph-user-focus text-lg"></i>Readaptações{% if readaptacoes_vigentes %}<span class="rounded-full bg-slate-200 px-1.5 text-[10px] text-slate-700">{{ readaptacoes_vigentes }}</span>{% endif %}</button>
-    <button type="button" role="tab" data-aba="excecoes" class="aba-btn flex min-h-11 min-w-max flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 text-sm font-black"><i class="ph ph-seal-question text-lg"></i>RAT{% if excecoes_pendentes %}<span class="rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{{ excecoes_pendentes|length }}</span>{% endif %}</button>
   </nav>
 
   {# ── Visão geral ── #}
@@ -61,9 +60,9 @@
       </article>
       <article class="relative overflow-hidden rounded-2xl border border-amber-100 bg-gradient-to-br from-amber-50 to-orange-50/60 p-5 shadow-[0_8px_30px_rgba(217,119,6,0.10)]" aria-labelledby="kpi-limite">
         <button type="button" onclick="abrirModal('modalDetalheLimite')" aria-haspopup="dialog" aria-labelledby="kpi-limite" title="Ver explicação e detalhamento" class="absolute inset-0 z-10 flex items-start justify-end rounded-2xl p-5 text-slate-500 transition hover:bg-slate-900/[0.02] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#025c9f]"><i class="ph ph-caret-right text-xl" aria-hidden="true"></i></button>
-        <h2 id="kpi-limite" class="flex items-center gap-3 pr-10 text-base font-black text-[#0b2a5b]"><span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600" aria-hidden="true"><i class="ph ph-warning-circle text-2xl"></i></span>Exatamente no limite</h2>
-        <p class="mt-5 text-5xl font-black text-amber-500">{{ resumo_p1.professores_no_limite }}</p>
-        <span class="pointer-events-none absolute -bottom-4 -right-3 text-amber-200/70" aria-hidden="true"><i class="ph ph-warning-circle text-8xl"></i></span>
+        <h2 id="kpi-limite" class="flex items-center gap-3 pr-10 text-base font-black text-[#0b2a5b]"><span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600" aria-hidden="true"><i class="ph ph-seal-check text-2xl"></i></span>RAT</h2>
+        <p class="mt-5 text-5xl font-black text-amber-500">{{ resumo_p1.professores_em_rat_count }}</p>
+        <span class="pointer-events-none absolute -bottom-4 -right-3 text-amber-200/70" aria-hidden="true"><i class="ph ph-seal-check text-8xl"></i></span>
       </article>
       <article class="relative overflow-hidden rounded-2xl border border-red-100 bg-gradient-to-br from-red-50 to-rose-50/60 p-5 shadow-[0_8px_30px_rgba(220,38,38,0.10)]" aria-labelledby="kpi-acima">
         <button type="button" onclick="abrirModal('modalDetalheAcima')" aria-haspopup="dialog" aria-labelledby="kpi-acima" title="Ver explicação e detalhamento" class="absolute inset-0 z-10 flex items-start justify-end rounded-2xl p-5 text-slate-500 transition hover:bg-slate-900/[0.02] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#025c9f]"><i class="ph ph-caret-right text-xl" aria-hidden="true"></i></button>
@@ -119,26 +118,6 @@
         </li>
         {% empty %}
         <li class="px-4 py-10 text-center text-sm text-slate-500">Nenhuma readaptação registrada.</li>
-        {% endfor %}
-      </ul>
-    </div>
-  </section>
-
-  {# ── RAT ── #}
-  <section data-painel="excecoes" class="aba-painel hidden space-y-4">
-    <p class="flex gap-2 rounded-2xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-900"><i class="ph ph-info mt-0.5 text-lg"></i><span>Pedidos das unidades para ultrapassar temporariamente o limite de carga. Aprovar libera as horas adicionais durante a vigência; recusar exige motivo.</span></p>
-    <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <ul class="divide-y divide-slate-100">
-        {% for excecao in excecoes_pendentes %}
-        <li class="flex items-center justify-between gap-3 p-4">
-          <div class="min-w-0">
-            <p class="font-bold text-slate-800">{{ excecao.unidade.sigla }} · <span class="text-amber-700">+{{ excecao.horas_adicionais|hhmm }}</span>{% if excecao.professor %} · {{ excecao.professor.nome }}{% endif %}</p>
-            <p class="text-xs text-slate-500">{{ excecao.data_inicio|date:'d/m/Y' }} – {{ excecao.data_fim|date:'d/m/Y'|default:'Sem fim definido' }}</p>
-          </div>
-          <button type="button" onclick="abrirModal('modalExcecao{{ excecao.pk }}')" class="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-black text-[#025c9f] hover:bg-blue-50"><i class="ph ph-gavel text-lg"></i>Analisar</button>
-        </li>
-        {% empty %}
-        <li class="px-4 py-10 text-center text-sm text-slate-500"><i class="ph ph-check-circle mb-1 block text-3xl text-emerald-400"></i>Nenhuma solicitação de RAT aguardando análise.</li>
         {% endfor %}
       </ul>
     </div>
@@ -246,7 +225,7 @@
           <caption class="sr-only">Lista de professores</caption>
           <thead class="bg-slate-50 text-[11px] font-black uppercase tracking-wide text-slate-500"><tr><th scope="col" class="px-3 py-2">Professor</th><th scope="col" class="px-3 py-2">Unidade</th><th scope="col" class="px-3 py-2 text-right">Em sala</th><th scope="col" class="px-3 py-2 text-right">Limite</th><th scope="col" class="px-3 py-2 text-right">Horas livres</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
-            {% for item in resumo_p1.detalhe_sobra %}<tr><td class="px-3 py-2 font-semibold text-slate-800">{{ item.nome }}</td><td class="px-3 py-2 text-slate-500">{{ item.unidades|default:"—" }}</td><td class="px-3 py-2 text-right text-slate-700">{{ item.carga|hhmm }}</td><td class="px-3 py-2 text-right text-slate-700">{{ item.meta|hhmm }}</td><td class="px-3 py-2 text-right font-bold">{{ item.diferenca|hhmm }}</td></tr>{% endfor %}
+            {% for item in resumo_p1.detalhe_sobra %}<tr><td class="px-3 py-2 font-semibold text-slate-800">{{ item.nome }}{% if item.em_rat %}<span class="ml-1.5 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-800"><i class="ph ph-seal-check" aria-hidden="true"></i>{% if item.rat_externo %}RAT externo{% else %}RAT +{{ item.rat_horas|hhmm }}{% endif %}</span>{% endif %}</td><td class="px-3 py-2 text-slate-500">{{ item.unidades|default:"—" }}</td><td class="px-3 py-2 text-right text-slate-700">{{ item.carga|hhmm }}</td><td class="px-3 py-2 text-right text-slate-700">{{ item.meta|hhmm }}</td><td class="px-3 py-2 text-right font-bold">{{ item.diferenca|hhmm }}</td></tr>{% endfor %}
           </tbody>
         </table>
       </div>
@@ -259,22 +238,22 @@
 <div id="modalDetalheLimite" class="modal-p1 hidden fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="modalDetalheLimiteTitulo">
   <div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
     <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-6 py-4">
-      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-amber-100 text-amber-600" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalDetalheLimiteTitulo" class="text-base font-black text-[#0b2a5b]">Professores exatamente no limite</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · unidade filtrada{% else %} · todas as unidades{% endif %}</p></div></div>
+      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-amber-100 text-amber-600" aria-hidden="true"><i class="ph ph-seal-check text-2xl"></i></span><div><h3 id="modalDetalheLimiteTitulo" class="text-base font-black text-[#0b2a5b]">Professores em RAT</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · unidade filtrada{% else %} · todas as unidades{% endif %}</p></div></div>
       <button type="button" onclick="fecharModal('modalDetalheLimite')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
     </div>
     <div class="space-y-4 overflow-y-auto px-6 py-5 text-sm text-slate-600">
-      <div><h4 class="mb-2 text-xs font-black uppercase tracking-wide text-slate-500">Lista ({{ resumo_p1.professores_no_limite }} professor(es))</h4>
-      {% if resumo_p1.detalhe_limite %}
+      <div><h4 class="mb-2 text-xs font-black uppercase tracking-wide text-slate-500">Lista ({{ resumo_p1.professores_em_rat_count }} professor(es))</h4>
+      {% if resumo_p1.detalhe_rat %}
       <div class="overflow-x-auto rounded-xl border border-slate-100">
-        <table class="w-full min-w-[420px] text-left text-sm">
-          <caption class="sr-only">Lista de professores</caption>
-          <thead class="bg-slate-50 text-[11px] font-black uppercase tracking-wide text-slate-500"><tr><th scope="col" class="px-3 py-2">Professor</th><th scope="col" class="px-3 py-2">Unidade</th><th scope="col" class="px-3 py-2 text-right">Em sala</th><th scope="col" class="px-3 py-2 text-right">Limite</th><th scope="col" class="px-3 py-2 text-right">Diferença</th></tr></thead>
+        <table class="w-full min-w-[460px] text-left text-sm">
+          <caption class="sr-only">Lista de professores em RAT</caption>
+          <thead class="bg-slate-50 text-[11px] font-black uppercase tracking-wide text-slate-500"><tr><th scope="col" class="px-3 py-2">Professor</th><th scope="col" class="px-3 py-2">Unidade</th><th scope="col" class="px-3 py-2 text-right">Em sala</th><th scope="col" class="px-3 py-2 text-right">Limite</th><th scope="col" class="px-3 py-2 text-right">RAT</th><th scope="col" class="px-3 py-2 text-right">Vigência</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
-            {% for item in resumo_p1.detalhe_limite %}<tr><td class="px-3 py-2 font-semibold text-slate-800">{{ item.nome }}</td><td class="px-3 py-2 text-slate-500">{{ item.unidades|default:"—" }}</td><td class="px-3 py-2 text-right text-slate-700">{{ item.carga|hhmm }}</td><td class="px-3 py-2 text-right text-slate-700">{{ item.meta|hhmm }}</td><td class="px-3 py-2 text-right font-bold">{{ item.diferenca|hhmm }}</td></tr>{% endfor %}
+            {% for item in resumo_p1.detalhe_rat %}<tr><td class="px-3 py-2 font-semibold text-slate-800">{{ item.nome }}</td><td class="px-3 py-2 text-slate-500">{{ item.unidades|default:"—" }}</td><td class="px-3 py-2 text-right text-slate-700">{{ item.carga|hhmm }}</td><td class="px-3 py-2 text-right text-slate-700">{{ item.meta|hhmm }}</td><td class="px-3 py-2 text-right font-bold text-amber-700">{% if item.rat_externo %}RAT externo ({{ item.rat_horas|hhmm }}){% else %}+{{ item.rat_horas|hhmm }}{% endif %}</td><td class="px-3 py-2 text-right text-xs">{% if item.vigente_hoje %}<span class="rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700">Vigente</span>{% elif item.proximo_inicio %}<span class="rounded-full bg-amber-50 px-2 py-0.5 font-bold text-amber-700">Inicia em {{ item.proximo_inicio|date:'d/m/Y' }}</span>{% endif %}</td></tr>{% endfor %}
           </tbody>
         </table>
       </div>
-      {% else %}<p class="rounded-xl bg-slate-50 p-4 text-center text-sm text-slate-500">Nenhum professor exatamente no limite.</p>{% endif %}
+      {% else %}<p class="rounded-xl bg-slate-50 p-4 text-center text-sm text-slate-500">Nenhum professor em cumprimento de RAT.</p>{% endif %}
       </div>
     </div>
     <div class="flex justify-end border-t border-slate-100 bg-slate-50/50 px-6 py-3"><button type="button" onclick="fecharModal('modalDetalheLimite')" class="rounded-lg bg-[#025c9f] px-5 py-2.5 text-sm font-black text-white hover:bg-[#153e70]">Fechar</button></div>
@@ -295,7 +274,7 @@
         {% for item in resumo_p1.detalhe_acima %}
         <li class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <div class="flex flex-wrap items-start justify-between gap-2">
-            <div><p class="font-bold text-slate-900">{{ item.nome }}</p><p class="mt-0.5 text-xs text-slate-500">Unidade: {{ item.unidades|default:"—" }}</p></div>
+            <div><p class="font-bold text-slate-900">{{ item.nome }}{% if item.em_rat %}<span class="ml-1.5 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-800"><i class="ph ph-seal-check" aria-hidden="true"></i>{% if item.rat_externo %}RAT externo{% else %}RAT +{{ item.rat_horas|hhmm }}{% endif %}</span>{% endif %}</p><p class="mt-0.5 text-xs text-slate-500">Unidade: {{ item.unidades|default:"—" }}</p></div>
             <span class="rounded-full bg-red-100 px-3 py-1 text-sm font-black text-red-700">{{ item.diferenca|hhmm }} acima do limite</span>
           </div>
           <div class="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -335,40 +314,6 @@
   </div>
 </div>
 {% endif %}
-{% endfor %}
-
-{% for excecao in excecoes_pendentes %}
-<div id="modalExcecao{{ excecao.pk }}" class="modal-p1 hidden fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
-  <div class="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl">
-    <div class="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-
-      <div><h3 class="text-base font-black text-[#025c9f]">Exceção de carga</h3><p class="text-xs text-slate-500">{{ excecao.unidade.sigla }} · +{{ excecao.horas_adicionais|hhmm }} · {{ excecao.data_inicio|date:'d/m/Y' }} – {{ excecao.data_fim|date:'d/m/Y'|default:'Sem fim definido' }}</p></div>
-
-      <div><h3 class="text-base font-black text-[#025c9f]">Solicitação de RAT</h3><p class="text-xs text-slate-500">{{ excecao.unidade.sigla }} · +{{ excecao.horas_adicionais|floatformat:"-2" }} h · {{ excecao.data_inicio|date:'d/m/Y' }} – {{ excecao.data_fim|date:'d/m/Y'|default:'Sem fim definido' }}</p></div>
-      <button type="button" onclick="fecharModal('modalExcecao{{ excecao.pk }}')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl"></i></button>
-    </div>
-    <form method="post" action="{% url 'core:excecao_carga_decidir' excecao.pk %}">
-      {% csrf_token %}
-      <div class="space-y-4 px-6 py-4">
-        {% if excecao.professor %}<p class="text-sm"><span class="font-bold text-slate-700">Professor:</span> {{ excecao.professor.nome }} · {{ excecao.professor.id_funcional }}</p>{% endif %}
-        <div class="rounded-xl bg-slate-50 p-3 text-sm text-slate-700"><p class="mb-1 text-xs font-black uppercase text-slate-400">Justificativa da unidade</p>{{ excecao.justificativa }}</div>
-        <fieldset class="grid grid-cols-2 gap-2">
-          <legend class="sr-only">Decisão</legend>
-          <label class="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 p-3 text-sm font-black text-emerald-700 has-[:checked]:border-emerald-400 has-[:checked]:bg-emerald-50"><input type="radio" name="decisao" value="APROVADA" checked class="sr-only"><i class="ph ph-check-circle text-lg"></i>Aprovar</label>
-          <label class="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 p-3 text-sm font-black text-red-700 has-[:checked]:border-red-400 has-[:checked]:bg-red-50"><input type="radio" name="decisao" value="RECUSADA" class="sr-only"><i class="ph ph-x-circle text-lg"></i>Recusar</label>
-        </fieldset>
-        <div>
-          <label for="motivo{{ excecao.pk }}" class="mb-1.5 block text-sm font-bold text-slate-700">Motivo <span class="font-normal text-slate-400">(obrigatório ao recusar)</span></label>
-          <textarea id="motivo{{ excecao.pk }}" name="motivo_decisao" rows="2" class="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#025c9f] focus:ring-2 focus:ring-blue-100"></textarea>
-        </div>
-      </div>
-      <div class="flex items-center justify-end gap-3 border-t border-slate-100 bg-slate-50/50 px-6 py-4">
-        <button type="button" onclick="fecharModal('modalExcecao{{ excecao.pk }}')" class="rounded-lg px-4 py-2.5 text-sm font-bold text-slate-500 hover:bg-slate-100">Cancelar</button>
-        <button type="submit" class="rounded-lg bg-[#025c9f] px-5 py-2.5 text-sm font-black text-white shadow-sm hover:bg-[#153e70]">Registrar decisão</button>
-      </div>
-    </form>
-  </div>
-</div>
 {% endfor %}
 {% endwith %}
 

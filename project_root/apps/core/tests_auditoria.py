@@ -109,36 +109,81 @@ class AuditoriaDetalhadaTests(TestCase):
 
 class PreenchimentoUnidadesTests(TestCase):
     def setUp(self):
+        from apps.allocations.services import atribuir_docente
+        from apps.courses.models import (
+            Course, CourseUnit, CurricularComponent, CurriculumMatrix, MatrixComponent,
+        )
+
         self.desup = User.objects.create_user(
             email='desup.pct@harpia.test', password='pw', perfil='DESUP', forcar_troca_senha=False,
         )
-        self.com_professor = Unidade.objects.create(nome='Unidade Com Professor', sigla='UCP')
+        self.com_componentes = Unidade.objects.create(nome='Unidade Com Componentes', sigla='UCC')
+        self.compartilhada = Unidade.objects.create(nome='Unidade Compartilhada', sigla='UCM')
         self.vazia = Unidade.objects.create(nome='Unidade Vazia', sigla='UVZ')
         contrato = ContractType.objects.create(
             nome='PROF 40H', categoria=ContractType.CategoriaChoices.EFETIVO, regime_trabalho='40h',
             dias_presenca_obrigatorios=3, max_class_hours=20, max_total_hours=40, max_classes=8,
         )
-        professor = Professor.objects.create(
-            id_funcional='PCT-1', rh_nome='Professor Pct', unidade_principal=self.com_professor,
+        self.professor = Professor.objects.create(
+            id_funcional='PCT-1', rh_nome='Professor Pct', unidade_principal=self.com_componentes,
             tipo_contrato=contrato,
         )
-        professor.unidades.add(self.com_professor)
+        self.professor.unidades.add(self.com_componentes)
 
-    def test_lista_de_unidades_traz_percentual_de_preenchimento(self):
+        curso = Course.objects.create(nome='Sistemas', sigla='SIS')
+        CourseUnit.objects.create(curso=curso, unidade=self.com_componentes)
+        CourseUnit.objects.create(curso=curso, unidade=self.compartilhada)
+
+        matriz = CurriculumMatrix.objects.create(curso=curso, nome='M-SIS', is_vigente=True, turno='M')
+        matriz.unidades.add(self.com_componentes, self.compartilhada)
+
+        cc1 = CurricularComponent.objects.create(nome='Algoritmos', codigo='ALG1', carga_horaria_padrao=80, creditos=4)
+        cc2 = CurricularComponent.objects.create(nome='Banco de Dados', codigo='BD1', carga_horaria_padrao=80, creditos=4)
+        cc3 = CurricularComponent.objects.create(nome='Optativa', codigo='OPT1', carga_horaria_padrao=40, creditos=2)
+
+        self.comp_alocado = MatrixComponent.objects.create(
+            matriz=matriz, componente_curricular=cc1, periodo='1', carga_horaria=80,
+            creditos=4, carga_horaria_semanal=4,
+        )
+        self.comp_pendente = MatrixComponent.objects.create(
+            matriz=matriz, componente_curricular=cc2, periodo='1', carga_horaria=80,
+            creditos=4, carga_horaria_semanal=4,
+        )
+        MatrixComponent.objects.create(
+            matriz=matriz, componente_curricular=cc3, periodo='1', carga_horaria=40,
+            creditos=2, carga_horaria_semanal=2, status=MatrixComponent.StatusChoices.NAO_OFERECIDA,
+        )
+        atribuir_docente(self.comp_alocado, self.professor, unidade=self.com_componentes)
+
+    def test_lista_de_unidades_traz_percentual_de_preenchimento_por_componente(self):
         self.client.force_login(self.desup)
         resposta = self.client.get(reverse('core:unidade_list'))
         self.assertEqual(resposta.status_code, 200)
 
         por_sigla = {u.sigla: u.preenchimento for u in resposta.context['unidades']}
-        self.assertEqual(por_sigla['UCP']['professores'], 1)
-        self.assertEqual(por_sigla['UCP']['horas_meta'], 20.0)
-        self.assertEqual(por_sigla['UCP']['percentual'], 0.0)
+        # UCC tem 2 componentes ofertados (4h + 4h = 8h; NAO_OFERECIDA ignorado), 1 completo (4h = 50%).
+        self.assertEqual(por_sigla['UCC']['componentes'], 2)
+        self.assertEqual(por_sigla['UCC']['completos'], 1)
+        self.assertEqual(por_sigla['UCC']['horas_meta'], 8.0)
+        self.assertEqual(por_sigla['UCC']['horas_feitas'], 4.0)
+        self.assertEqual(por_sigla['UCC']['percentual'], 50.0)
+        # UCM compartilha a matriz, mas não tem alocações próprias (isolamento por unidade).
+        self.assertEqual(por_sigla['UCM']['componentes'], 2)
+        self.assertEqual(por_sigla['UCM']['completos'], 0)
+        self.assertEqual(por_sigla['UCM']['percentual'], 0.0)
+        # UVZ sem componentes ofertados.
         self.assertIsNone(por_sigla['UVZ']['percentual'])
+
         self.assertContains(resposta, 'Preenchimento')
         self.assertContains(resposta, 'Carga preenchida')
-        self.assertContains(resposta, 'Prof. completos')
-        self.assertContains(resposta, '0/1')
-        self.assertContains(resposta, 'Sem professores')
+        self.assertContains(resposta, 'Comp. completos')
+        self.assertContains(resposta, '1/2')
+        self.assertContains(resposta, '0/2')
+        self.assertContains(resposta, 'Sem componentes')
+        # Preserva os professores vinculados ao componente no detalhamento.
+        self.assertContains(resposta, f'id="modalPreenchimento{self.com_componentes.pk}"')
+        self.assertContains(resposta, 'Algoritmos')
+        self.assertContains(resposta, self.professor.nome)
 
 
 class AuditoriaEstruturadaTests(TestCase):

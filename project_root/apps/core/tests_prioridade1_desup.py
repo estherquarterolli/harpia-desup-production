@@ -376,13 +376,13 @@ class Prioridade1DesupTests(TestCase):
         self.assertEqual(resposta.status_code, 200)
         self.assertFalse(OcupacaoEquipeDiretiva.objects.exists())
 
-    def test_tela_de_alertas_mostra_readaptacao_e_excecao_em_modais(self):
+    def test_tela_de_alertas_mostra_readaptacao_e_nao_decide_rat(self):
         readaptacao = ReadaptacaoProfessor.objects.create(
             professor=self.professor, data_inicio=self.hoje,
             justificativa_administrativa="Restrição funcional.", criado_por=self.desup,
         )
         excecao = ExcecaoCargaUnidade.objects.create(
-            unidade=self.origem, horas_adicionais=Decimal("10.00"), data_inicio=self.hoje,
+            unidade=self.origem, professor=self.professor, horas_adicionais=Decimal("10.00"), data_inicio=self.hoje,
             data_fim=self.hoje + timedelta(days=30), justificativa="Turma extra.",
             solicitado_por=self.coordenador,
         )
@@ -392,9 +392,15 @@ class Prioridade1DesupTests(TestCase):
 
         self.assertEqual(pagina.status_code, 200)
         self.assertNotContains(pagina, 'data-aba="tetos"')
+        self.assertNotContains(pagina, 'data-aba="excecoes"')
+        self.assertNotContains(pagina, f'id="modalExcecao{excecao.pk}"')
         self.assertContains(pagina, f'id="modalEncerrar{readaptacao.pk}"')
-        self.assertContains(pagina, f'id="modalExcecao{excecao.pk}"')
+        self.assertContains(pagina, 'id="modalDetalheLimite"')
+        self.assertContains(pagina, 'Professores em RAT')
         self.assertNotContains(pagina, "Prioridade 1")
+
+        solicitacoes = self.client.get(reverse("core:solicitacao_professor_list"))
+        self.assertContains(solicitacoes, f'id="modalSolicitacaoRat{excecao.pk}"')
 
     def test_editar_readaptacao_volta_para_origem_sem_trocar_professor(self):
         readaptacao = ReadaptacaoProfessor.objects.create(

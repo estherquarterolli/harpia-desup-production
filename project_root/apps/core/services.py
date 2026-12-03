@@ -406,7 +406,7 @@ def solicitar_rat(*, request, professor_id, horas_adicionais, data_inicio, data_
         unidade_origem=unidade,
         titulo='Solicitação de RAT',
         mensagem=f'{unidade.sigla} solicitou +{horas_adicionais} h semanais para {professor.nome}.',
-        url_acao=reverse('core:alertas_carga_desup') + '#excecoes',
+        url_acao=reverse('core:solicitacao_professor_list') + '?tipo=RAT',
     )
     registrar_evento_prioridade1(
         request, 'RAT_SOLICITADO', f'Solicitação {solicitacao.pk}; unidade {unidade.pk}; professor {professor.pk}.',
