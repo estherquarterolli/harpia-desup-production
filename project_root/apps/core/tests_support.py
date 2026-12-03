@@ -291,13 +291,13 @@ class CentralAjudaTests(TestCase):
 
     def test_faq_adaptado_ao_perfil_e_fluxos_existentes(self):
         response = self.client.get(self.faq_url)
-        self.assertContains(response, 'Nova justificativa')
+        self.assertContains(response, 'Registrar nova justificativa')
         self.assertContains(response, 'Solicitar abertura')
         self.assertContains(response, 'redução de carga da unidade é definida pela DESUP')
         self.client.force_login(self.desup)
         response = self.client.get(self.faq_url)
         self.assertContains(response, 'gestão das janelas de entrega')
-        self.assertNotContains(response, 'Use Nova justificativa')
+        self.assertNotContains(response, 'Use Registrar nova justificativa')
 
     def test_aba_faq_separa_perguntas_e_oferece_suporte_ao_final(self):
         response = self.client.get(self.faq_url, {'pagina': 'professors:professor_list'})

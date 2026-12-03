@@ -128,7 +128,29 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
     )
     professores_escopo_ids = {professor.pk for professor in professores}
     professor_ids_filtrados = professor_ids & professores_escopo_ids if vinculo else professor_ids
-    extra = _carga_extracurricular_aprovada(professores_escopo_ids, semestre)
+
+    rat_aprovados_qs = (
+        ExcecaoCargaUnidade.objects.filter(
+            status=ExcecaoCargaUnidade.StatusChoices.APROVADA,
+            professor__isnull=False,
+        )
+        .filter(Q(data_fim__isnull=True) | Q(data_fim__gte=hoje))
+        .select_related("unidade", "professor", "professor__tipo_contrato")
+        .prefetch_related("professor__unidades", "professor__ocupacoes_diretivas", "professor__readaptacoes", "professor__excecoes_carga")
+        .order_by("professor__rh_nome", "-data_inicio")
+    )
+    if unidade_id:
+        rat_aprovados_qs = rat_aprovados_qs.filter(unidade_id=unidade_id)
+    if vinculo in dict(Professor.VinculoEmpregaticioChoices.choices):
+        rat_aprovados_qs = rat_aprovados_qs.filter(filtro_vinculo_empregaticio(vinculo, "professor__"))
+
+    rat_por_professor = defaultdict(list)
+    professores_rat_por_id = {}
+    for rat in rat_aprovados_qs:
+        rat_por_professor[rat.professor_id].append(rat)
+        professores_rat_por_id.setdefault(rat.professor_id, rat.professor)
+
+    extra = _carga_extracurricular_aprovada(professores_escopo_ids | set(rat_por_professor.keys()), semestre)
     no_limite = 0
     excedidos = 0
     com_sobra = 0
@@ -136,6 +158,9 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
     for professor in professores:
         total = cargas_professor[professor.pk] + extra[professor.pk]
         meta = _decimal(professor.meta_horas_sala)
+        rat_registros = [r for r in rat_por_professor.get(professor.pk, []) if r.data_inicio <= hoje]
+        rat_horas = sum((_decimal(r.horas_adicionais) for r in rat_registros), Decimal("0"))
+        rat_externo = any(r.ingresso_externo for r in rat_registros)
         grupo = None
         if meta and total > meta:
             excedidos += 1
@@ -155,7 +180,45 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
                 "carga": total,
                 "meta": meta,
                 "diferenca": abs(meta - total),
+                "em_rat": bool(rat_registros),
+                "rat_horas": rat_horas,
+                "rat_externo": rat_externo,
             })
+
+    detalhe_rat = []
+    for pid, registros in rat_por_professor.items():
+        prof = professores_rat_por_id[pid]
+        total_prof = cargas_professor[pid] + extra[pid]
+        meta_prof = _decimal(prof.meta_horas_sala)
+        rat_horas = sum((_decimal(r.horas_adicionais) for r in registros), Decimal("0"))
+        vigente_hoje = any(r.data_inicio <= hoje for r in registros)
+        proximo_inicio = min((r.data_inicio for r in registros if r.data_inicio > hoje), default=None)
+        detalhe_rat.append({
+            "nome": prof.nome,
+            "id_funcional": prof.id_funcional or "—",
+            "unidades": ", ".join(u.sigla for u in prof.unidades_exibicao),
+            "horas_aula": cargas_professor[pid],
+            "horas_extra": extra[pid],
+            "carga": total_prof,
+            "meta": meta_prof,
+            "rat_horas": rat_horas,
+            "rat_externo": any(r.ingresso_externo for r in registros),
+            "vigente_hoje": vigente_hoje,
+            "proximo_inicio": proximo_inicio,
+            "registros": [
+                {
+                    "unidade": r.unidade.sigla,
+                    "horas": _decimal(r.horas_adicionais),
+                    "ingresso_externo": r.ingresso_externo,
+                    "data_inicio": r.data_inicio,
+                    "data_fim": r.data_fim,
+                    "vigente_hoje": r.data_inicio <= hoje,
+                    "justificativa": r.justificativa,
+                }
+                for r in registros
+            ],
+        })
+    detalhe_rat.sort(key=lambda i: i["nome"])
     # Maiores desvios primeiro.
     detalhe_professores["sobra"].sort(key=lambda i: i["diferenca"], reverse=True)
     detalhe_professores["acima"].sort(key=lambda i: i["diferenca"], reverse=True)
@@ -290,8 +353,10 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
         "diretivos_multiplos_cargos": diretivos_multiplos_cargos,
         "detalhe_multiplos_cargos": detalhe_multiplos_cargos,
         "ensino_medio_superior": ensino_medio_superior,
-        "solicitacoes_pendentes": solicitacoes_pendentes.count(),
+        "solicitacoes_pendentes": solicitacoes_pendentes.count() + excecoes_pendentes.count(),
         "excecoes_pendentes": excecoes_pendentes.count(),
+        "professores_em_rat_count": len(detalhe_rat),
+        "detalhe_rat": detalhe_rat,
         "unidades_no_limite": unidades_no_limite,
         "unidades_no_limite_count": len(unidades_no_limite),
         "cargas_por_unidade": dict(cargas_unidade),

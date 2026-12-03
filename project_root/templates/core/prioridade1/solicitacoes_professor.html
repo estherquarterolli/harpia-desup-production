@@ -35,23 +35,48 @@
     <div class="overflow-x-auto">
       <table class="w-full min-w-[720px] border-collapse text-left stack-table">
         <thead class="bg-slate-50 text-[11px] font-black uppercase tracking-wider text-slate-500">
-          <tr><th scope="col" class="px-5 py-3">Professor</th><th scope="col" class="px-5 py-3">Tipo</th><th scope="col" class="px-5 py-3">Origem → Solicitante</th><th scope="col" class="px-5 py-3">Semestre</th><th scope="col" class="px-5 py-3">Situação</th><th scope="col" class="px-5 py-3">Data</th><th scope="col" class="px-5 py-3 text-right">Ação</th></tr>
+          <tr><th scope="col" class="px-5 py-3">Professor</th><th scope="col" class="px-5 py-3">Tipo</th><th scope="col" class="px-5 py-3">Origem → Solicitante</th><th scope="col" class="px-5 py-3">Semestre / Vigência</th><th scope="col" class="px-5 py-3">Situação</th><th scope="col" class="px-5 py-3">Data</th><th scope="col" class="px-5 py-3 text-right">Ação</th></tr>
         </thead>
         <tbody class="divide-y divide-slate-100 text-sm">
           {% for solicitacao in solicitacoes %}
-          <tr class="transition-colors hover:bg-slate-50/70">
-            <td class="px-5 py-3 font-bold text-slate-800" data-label="Professor">{{ solicitacao.nome_professor }}</td>
-            <td class="px-5 py-3 text-slate-600" data-label="Tipo">{{ solicitacao.get_tipo_display }}</td>
+          <tr class="transition-colors {% if solicitacao.is_rat %}bg-amber-50/30 hover:bg-amber-50/60{% else %}hover:bg-slate-50/70{% endif %}">
+            <td class="px-5 py-3 font-bold text-slate-800" data-label="Professor">
+              {{ solicitacao.nome_professor }}
+              {% if solicitacao.professor_id_funcional %}<span class="block text-[11px] font-normal text-slate-400">ID: {{ solicitacao.professor_id_funcional }}</span>{% endif %}
+            </td>
+            <td class="px-5 py-3" data-label="Tipo">
+              {% if solicitacao.is_rat %}
+              <span class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-black text-amber-800">
+                <i class="ph ph-seal-question" aria-hidden="true"></i>RAT · +{{ solicitacao.horas_adicionais|floatformat:"-2" }} h/sem
+              </span>
+              {% elif solicitacao.tipo == 'CESSAO' %}
+              <span class="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-[#025c9f]">
+                <i class="ph ph-arrows-left-right" aria-hidden="true"></i>{{ solicitacao.tipo_display }}
+              </span>
+              {% else %}
+              <span class="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2.5 py-1 text-xs font-bold text-violet-700">
+                <i class="ph ph-user-plus" aria-hidden="true"></i>{{ solicitacao.tipo_display }}
+              </span>
+              {% endif %}
+            </td>
             <td class="px-5 py-3 text-slate-600" data-label="Origem → Solicitante">{% if solicitacao.unidade_origem %}<strong>{{ solicitacao.unidade_origem.sigla }}</strong> <span aria-hidden="true">→</span><span class="sr-only"> para </span> {% endif %}<strong>{{ solicitacao.unidade_solicitante.sigla }}</strong></td>
-            <td class="px-5 py-3 text-slate-600" data-label="Semestre">{{ solicitacao.semestre }}</td>
+            <td class="px-5 py-3 text-slate-600" data-label="Semestre / Vigência">
+              {% if solicitacao.is_rat %}
+              <span class="text-xs font-semibold text-slate-700">{{ solicitacao.data_inicio|date:'d/m/Y' }} – {{ solicitacao.data_fim|date:'d/m/Y'|default:'Sem fim definido' }}</span>
+              {% else %}
+              {{ solicitacao.semestre }}
+              {% endif %}
+            </td>
             <td class="px-5 py-3" data-label="Situação">
-              <span class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold {% if solicitacao.status == 'PENDENTE' %}bg-amber-50 text-amber-700{% elif solicitacao.status == 'APROVADA' %}bg-emerald-50 text-emerald-700{% elif solicitacao.status == 'RECUSADA' %}bg-red-50 text-red-600{% else %}bg-slate-100 text-slate-500{% endif %}">{{ solicitacao.get_status_display }}</span>
+              <span class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold {% if solicitacao.status == 'PENDENTE' %}bg-amber-50 text-amber-700{% elif solicitacao.status == 'APROVADA' %}bg-emerald-50 text-emerald-700{% elif solicitacao.status == 'RECUSADA' %}bg-red-50 text-red-600{% else %}bg-slate-100 text-slate-500{% endif %}">{{ solicitacao.status_display }}</span>
             </td>
             <td class="px-5 py-3 text-slate-500" data-label="Data">{{ solicitacao.criado_em|date:'d/m/Y' }}</td>
             <td class="px-5 py-3 text-right" data-label="Ação">
               <div class="inline-flex flex-wrap items-center justify-end gap-2">
-                <button type="button" onclick="abrirModal('modalSolicitacao{{ solicitacao.pk }}')" aria-haspopup="dialog" class="inline-flex items-center gap-1 rounded-lg {% if solicitacao.status == 'PENDENTE' %}bg-[#025c9f] text-white hover:bg-[#153e70]{% else %}border border-slate-200 text-slate-600 hover:bg-slate-50{% endif %} px-3 py-1.5 text-xs font-bold"><i class="ph ph-eye text-sm" aria-hidden="true"></i>{% if solicitacao.status == 'PENDENTE' %}Decidir{% else %}Ver{% endif %}</button>
+                <button type="button" onclick="abrirModal('{{ solicitacao.modal_id }}')" aria-haspopup="dialog" class="inline-flex items-center gap-1 rounded-lg {% if solicitacao.status == 'PENDENTE' %}bg-[#025c9f] text-white hover:bg-[#153e70]{% else %}border border-slate-200 text-slate-600 hover:bg-slate-50{% endif %} px-3 py-1.5 text-xs font-bold"><i class="ph ph-eye text-sm" aria-hidden="true"></i>{% if solicitacao.status == 'PENDENTE' %}Decidir{% else %}Ver{% endif %}</button>
+                {% if not solicitacao.is_rat %}
                 <button type="button" onclick="abrirModal('modalRemoverSolicitacao{{ solicitacao.pk }}')" aria-haspopup="dialog" aria-label="Remover solicitação de {{ solicitacao.nome_professor }}" class="inline-flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50"><i class="ph ph-trash text-sm" aria-hidden="true"></i>Remover</button>
+                {% endif %}
               </div>
             </td>
           </tr>
@@ -73,10 +98,44 @@
 </div>
 
 {% for solicitacao in solicitacoes %}
+{% if solicitacao.is_rat %}
+<div id="modalSolicitacaoRat{{ solicitacao.pk }}" class="modal-solicitacao hidden fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="modalSolicitacaoRat{{ solicitacao.pk }}Titulo">
+  <div class="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+    <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-6 py-4">
+      <div>
+        <span class="mb-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-black text-amber-800"><i class="ph ph-seal-question" aria-hidden="true"></i>Solicitação de RAT</span>
+        <h2 id="modalSolicitacaoRat{{ solicitacao.pk }}Titulo" class="text-base font-black text-[#0b2a5b]">{{ solicitacao.nome_professor }}{% if solicitacao.professor_id_funcional %} · {{ solicitacao.professor_id_funcional }}{% endif %}</h2>
+        <p class="text-xs text-slate-500">{{ solicitacao.unidade_solicitante.sigla }} · +{{ solicitacao.horas_adicionais|floatformat:"-2" }} h/sem · {{ solicitacao.data_inicio|date:'d/m/Y' }} – {{ solicitacao.data_fim|date:'d/m/Y'|default:'Sem fim definido' }}</p>
+      </div>
+      <button type="button" onclick="fecharModal('modalSolicitacaoRat{{ solicitacao.pk }}')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
+    </div>
+    <div class="space-y-3 overflow-y-auto px-6 py-4 text-sm text-slate-600">
+      <p class="rounded-xl bg-slate-50 p-3"><strong class="text-slate-800">Justificativa da unidade:</strong> {{ solicitacao.justificativa }}</p>
+      <p class="text-xs text-slate-400">Solicitada por {{ solicitacao.solicitado_por.email }} em {{ solicitacao.criado_em|date:'d/m/Y H:i' }}.</p>
+      {% if solicitacao.motivo_decisao %}<p><strong class="text-slate-800">Decisão:</strong> {{ solicitacao.motivo_decisao }}</p>{% endif %}
+      {% if solicitacao.status == 'PENDENTE' %}
+      <form method="post" action="{% url 'core:excecao_carga_decidir' solicitacao.pk %}" class="space-y-3 border-t border-slate-100 pt-3">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <div>
+          <label for="decisao-rat-{{ solicitacao.pk }}" class="text-xs font-black uppercase text-slate-500">Decisão</label>
+          <select id="decisao-rat-{{ solicitacao.pk }}" name="decisao" class="mt-1 min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"><option value="APROVADA">Aprovar</option><option value="RECUSADA">Recusar</option></select>
+        </div>
+        <div>
+          <label for="motivo-rat-{{ solicitacao.pk }}" class="text-xs font-black uppercase text-slate-500">Motivo</label>
+          <textarea id="motivo-rat-{{ solicitacao.pk }}" name="motivo_decisao" rows="3" class="mt-1 w-full rounded-lg border border-slate-200 bg-white p-3 text-sm" placeholder="Obrigatório em caso de recusa"></textarea>
+        </div>
+        <button class="min-h-11 w-full rounded-lg bg-[#025c9f] px-4 text-sm font-black text-white hover:bg-[#153e70]">Registrar decisão</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% else %}
 <div id="modalSolicitacao{{ solicitacao.pk }}" class="modal-solicitacao hidden fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="modalSolicitacao{{ solicitacao.pk }}Titulo">
   <div class="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
     <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-6 py-4">
-      <div><h2 id="modalSolicitacao{{ solicitacao.pk }}Titulo" class="text-base font-black text-[#0b2a5b]">{{ solicitacao.nome_professor }}</h2><p class="text-xs text-slate-500">{{ solicitacao.get_tipo_display }} · {% if solicitacao.unidade_origem %}{{ solicitacao.unidade_origem.sigla }} → {% endif %}{{ solicitacao.unidade_solicitante.sigla }} · semestre {{ solicitacao.semestre }}</p></div>
+      <div><h2 id="modalSolicitacao{{ solicitacao.pk }}Titulo" class="text-base font-black text-[#0b2a5b]">{{ solicitacao.nome_professor }}</h2><p class="text-xs text-slate-500">{{ solicitacao.tipo_display }} · {% if solicitacao.unidade_origem %}{{ solicitacao.unidade_origem.sigla }} → {% endif %}{{ solicitacao.unidade_solicitante.sigla }} · semestre {{ solicitacao.semestre }}</p></div>
       <button type="button" onclick="fecharModal('modalSolicitacao{{ solicitacao.pk }}')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
     </div>
     <div class="space-y-3 overflow-y-auto px-6 py-4 text-sm text-slate-600">
@@ -113,7 +172,7 @@
       <button type="button" onclick="fecharModal('modalRemoverSolicitacao{{ solicitacao.pk }}')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
     </div>
     <div class="space-y-3 px-6 py-4 text-sm text-slate-600">
-      <p>A solicitação de <strong class="text-slate-800">{{ solicitacao.nome_professor }}</strong> ({{ solicitacao.get_tipo_display|lower }}) enviada pela <strong class="text-slate-800">{{ solicitacao.unidade_solicitante.sigla }}</strong> será excluída da lista. Essa ação não pode ser desfeita.</p>
+      <p>A solicitação de <strong class="text-slate-800">{{ solicitacao.nome_professor }}</strong> ({{ solicitacao.tipo_display|lower }}) enviada pela <strong class="text-slate-800">{{ solicitacao.unidade_solicitante.sigla }}</strong> será excluída da lista. Essa ação não pode ser desfeita.</p>
       {% if solicitacao.status == 'PENDENTE' %}
       <p class="rounded-xl bg-amber-50 p-3 text-xs text-amber-700">A unidade será avisada de que a solicitação foi removida.</p>
       {% elif solicitacao.status == 'APROVADA' %}
@@ -128,6 +187,7 @@
     </div>
   </div>
 </div>
+{% endif %}
 {% endfor %}
 {% endblock %}
 

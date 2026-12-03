@@ -148,3 +148,44 @@ class AjudaPaginasDesupTests(TestCase):
         html = self.client.get(reverse('core:equipe_diretiva_desup')).content.decode()
         self.assertIn('desfazerPasso', html)
         self.assertIn('abrirDoPasso', html)
+
+    def test_seletores_e_rotulos_revisados_existem_nas_telas(self):
+        self.client.force_login(self.desup)
+        html_dash_desup = self.client.get(reverse('dashboard_desup')).content.decode()
+        self.assertIn('prof-list-shell', html_dash_desup)
+        self.assertNotIn('dashboard-professor-table', html_dash_desup)
+
+        html_alloc = self.client.get(reverse('alloc_curricular')).content.decode()
+        self.assertIn('Selecione uma Unidade', html_alloc)
+        passos_alloc_desup = {p['titulo']: p for p in AJUDA_PAGINAS['alloc_curricular']['passos']}
+        self.assertIn('.ac-matrix-card', passos_alloc_desup['Escolha a matriz e o turno']['alvo'])
+        self.assertIn('#filterPeriodo', passos_alloc_desup['Filtre na matriz']['alvo'])
+
+        html_solic = self.client.get(reverse('core:solicitacao_professor_list')).content.decode()
+        self.assertIn('solicitacao-vinculo', html_solic)
+        self.assertIn('Remova uma solicitação', {p['titulo'] for p in AJUDA_PAGINAS['core:solicitacao_professor_list']['passos']})
+
+        self.client.force_login(self.coord)
+        html_dash_unid = self.client.get(reverse('dashboard_unidade')).content.decode()
+        self.assertIn('prof-list-shell', html_dash_unid)
+
+        html_equipe = self.client.get(reverse('core:equipe_diretiva_unidade')).content.decode()
+        self.assertIn('aria-label="Cargos da equipe diretiva e coordenações"', html_equipe)
+        self.assertNotIn('sec-composicao-titulo', html_equipe)
+
+        html_extra = self.client.get(reverse('extra_curricular:pendencia_list')).content.decode()
+        self.assertIn('aba=rascunhos', html_extra)
+        self.assertIn('aba=tcc', html_extra)
+        self.assertNotIn('aba=justificativas', html_extra)
+        self.assertIn('Registrar nova justificativa', html_extra)
+
+        html_estagio = self.client.get(reverse('extra_curricular:supervisao_estagio')).content.decode()
+        self.assertIn('extra-module', html_estagio)
+        self.assertNotIn('estagio-section-title', html_estagio)
+
+        titulos_matriz_coord = {p['titulo'] for p in AJUDA_PAGINAS_COORDENADOR['courses:matrix_list']['passos']}
+        self.assertNotIn('Edite um rascunho', titulos_matriz_coord)
+
+        resp_cfg = self.client.get(reverse('configuracoes'))
+        self.assertEqual(resp_cfg.status_code, 200)
+        self.assertEqual(resp_cfg.context['ajuda_pagina']['titulo'], 'Configurações')

@@ -88,7 +88,13 @@ class RatUnidadeTests(ProfessorE2EBase):
         self.assertEqual(pedido.professor, self.prof_a1)
         self.assertEqual(pedido.status, 'PENDENTE')
         self.assertEqual(pedido.horas_adicionais, Decimal('4.50'))
-        self.assertTrue(Notificacao.objects.filter(titulo='Solicitação de RAT', unidade_origem=self.unidade_a).exists())
+        self.assertTrue(
+            Notificacao.objects.filter(
+                titulo='Solicitação de RAT',
+                unidade_origem=self.unidade_a,
+                url_acao=reverse('core:solicitacao_professor_list') + '?tipo=RAT',
+            ).exists()
+        )
         self.assertTrue(AuditoriaGlobal.objects.filter(acao='RAT_SOLICITADO').exists())
 
     def test_professor_estrangeiro_nao_aparece_e_nao_pode_ser_enviado(self):
@@ -155,19 +161,39 @@ class RatUnidadeTests(ProfessorE2EBase):
         pedido.refresh_from_db()
         self.assertEqual(pedido.status, 'PENDENTE')
 
-    def test_recebimento_decisao_desup_e_acompanhamento_da_unidade(self):
+    def test_recebimento_decisao_desup_em_solicitacoes_e_acompanhamento_da_unidade(self):
         self.completar_carga()
         pedido = self.solicitar_pelo_servico()
         self.client.force_login(self.desup)
-        pagina = self.client.get(reverse('core:alertas_carga_desup'))
-        self.assertContains(pagina, f'id="modalExcecao{pedido.pk}"')
-        self.assertContains(pagina, self.prof_a1.id_funcional)
-        self.client.post(reverse('core:excecao_carga_decidir', args=[pedido.pk]), {
+
+        # Em Alertas de Carga não há decisão/gerenciamento de RAT.
+        alertas = self.client.get(reverse('core:alertas_carga_desup'))
+        self.assertNotContains(alertas, f'id="modalExcecao{pedido.pk}"')
+        self.assertNotContains(alertas, 'data-aba="excecoes"')
+        self.assertNotContains(alertas, reverse('core:excecao_carga_decidir', args=[pedido.pk]))
+
+        # O gerenciamento e a decisão ocorrem em Solicitações.
+        solicitacoes = self.client.get(reverse('core:solicitacao_professor_list'))
+        self.assertContains(solicitacoes, f'id="modalSolicitacaoRat{pedido.pk}"')
+        self.assertContains(solicitacoes, self.prof_a1.id_funcional)
+        self.assertContains(solicitacoes, 'RAT · +4,50 h/sem')
+
+        resposta = self.client.post(reverse('core:excecao_carga_decidir', args=[pedido.pk]), {
             'decisao': 'APROVADA', 'motivo_decisao': 'Autorizado para a vigência.',
         })
+        self.assertRedirects(resposta, reverse('core:solicitacao_professor_list'))
         pedido.refresh_from_db()
         self.assertEqual(pedido.status, 'APROVADA')
         self.assertEqual(pedido.decidido_por, self.desup)
+
+        # Após aprovado, professor em cumprimento de RAT aparece no cartão/modal de RAT.
+        alertas_pos = self.client.get(reverse('core:alertas_carga_desup'))
+        self.assertEqual(alertas_pos.context['resumo_p1']['professores_em_rat_count'], 1)
+        self.assertContains(alertas_pos, 'id="modalDetalheLimite"')
+        self.assertContains(alertas_pos, 'Professores em RAT')
+        self.assertContains(alertas_pos, self.prof_a1.nome)
+        self.assertContains(alertas_pos, '+4h30')
+
         self.client.force_login(self.coord_a)
         pagina = self.client.get(self.url)
         self.assertContains(pagina, 'Aprovada')
@@ -181,7 +207,7 @@ class RatUnidadeTests(ProfessorE2EBase):
         pedido = ExcecaoCargaUnidade.objects.get()
         self.assertIsNone(pedido.data_fim)
         self.client.force_login(self.desup)
-        pagina = self.client.get(reverse('core:alertas_carga_desup'))
+        pagina = self.client.get(reverse('core:solicitacao_professor_list'))
         self.assertContains(pagina, 'Sem fim definido')
         self.client.post(reverse('core:excecao_carga_decidir', args=[pedido.pk]), {'decisao': 'APROVADA'})
         pedido.refresh_from_db()
@@ -329,3 +355,97 @@ class RatUnidadeTests(ProfessorE2EBase):
         self.unidade_a.status = False
         self.unidade_a.save(update_fields=['status'])
         self.assertEqual(self.client.get(self.url).status_code, 403)
+
+    def test_filtros_por_tipo_em_solicitacoes_e_recusa_de_rat(self):
+        from .models import SolicitacaoProfessorExterno
+
+        self.completar_carga()
+        rat = self.solicitar_pelo_servico()
+        outra = SolicitacaoProfessorExterno.objects.create(
+            tipo=SolicitacaoProfessorExterno.TipoChoices.CESSAO,
+            unidade_solicitante=self.unidade_b,
+            unidade_origem=self.unidade_a,
+            professor=self.prof_a1,
+            semestre='2026.1',
+            justificativa='Cessão de teste.',
+            solicitado_por=self.coord_b,
+        )
+        cadastro = SolicitacaoProfessorExterno.objects.create(
+            tipo=SolicitacaoProfessorExterno.TipoChoices.CADASTRO,
+            unidade_solicitante=self.unidade_b,
+            professor_nome='Docente Novo Filtro',
+            semestre='2026.1',
+            justificativa='Cadastro novo.',
+            solicitado_por=self.coord_b,
+        )
+
+        self.client.force_login(self.desup)
+        url_lista = reverse('core:solicitacao_professor_list')
+
+        # Todas
+        todas = self.client.get(url_lista)
+        self.assertEqual(todas.context['kpis'][0]['valor'], 3)
+        self.assertContains(todas, f'id="modalSolicitacaoRat{rat.pk}"')
+        self.assertContains(todas, f'id="modalSolicitacao{outra.pk}"')
+        self.assertContains(todas, f'id="modalSolicitacao{cadastro.pk}"')
+
+        # Apenas RAT
+        apenas_rat = self.client.get(url_lista, {'tipo': 'RAT'})
+        self.assertContains(apenas_rat, f'id="modalSolicitacaoRat{rat.pk}"')
+        self.assertNotContains(apenas_rat, f'id="modalSolicitacao{outra.pk}"')
+        self.assertNotContains(apenas_rat, f'id="modalSolicitacao{cadastro.pk}"')
+
+        # Apenas outras solicitações
+        apenas_outras = self.client.get(url_lista, {'tipo': 'OUTRAS'})
+        self.assertNotContains(apenas_outras, f'id="modalSolicitacaoRat{rat.pk}"')
+        self.assertContains(apenas_outras, f'id="modalSolicitacao{outra.pk}"')
+        self.assertContains(apenas_outras, f'id="modalSolicitacao{cadastro.pk}"')
+
+        # Recusa de RAT exige motivo e preserva redirect `next`
+        destino = f"{url_lista}?tipo=RAT&status="
+        self.client.post(reverse('core:excecao_carga_decidir', args=[rat.pk]), {
+            'decisao': 'RECUSADA', 'motivo_decisao': '', 'next': destino,
+        })
+        rat.refresh_from_db()
+        self.assertEqual(rat.status, 'PENDENTE')
+
+        resp_recusa = self.client.post(reverse('core:excecao_carga_decidir', args=[rat.pk]), {
+            'decisao': 'RECUSADA', 'motivo_decisao': 'Sem disponibilidade orçamentária.', 'next': destino,
+        })
+        self.assertRedirects(resp_recusa, destino)
+        rat.refresh_from_db()
+        self.assertEqual(rat.status, 'RECUSADA')
+        self.assertEqual(rat.motivo_decisao, 'Sem disponibilidade orçamentária.')
+
+    def test_professor_em_rat_nao_e_ocultado_nos_alertas_de_carga(self):
+        self.completar_carga()
+        pedido = self.solicitar_pelo_servico()
+        pedido.status = 'APROVADA'
+        pedido.save(update_fields=['status'])
+
+        self.client.force_login(self.desup)
+        pagina = self.client.get(reverse('core:alertas_carga_desup'))
+        resumo = pagina.context['resumo_p1']
+
+        self.assertEqual(resumo['professores_no_limite'], 1)
+        self.assertEqual(resumo['detalhe_limite'][0]['nome'], self.prof_a1.nome)
+        self.assertTrue(resumo['detalhe_limite'][0]['em_rat'])
+        self.assertEqual(resumo['professores_em_rat_count'], 1)
+        self.assertEqual(resumo['detalhe_rat'][0]['nome'], self.prof_a1.nome)
+        self.assertTrue(resumo['detalhe_rat'][0]['vigente_hoje'])
+
+    def test_rat_aprovado_com_inicio_futuro_aparece_no_cartao_e_modal_de_rat(self):
+        self.completar_carga()
+        inicio_futuro = self.hoje + timedelta(days=1)
+        pedido = self.solicitar_pelo_servico(data_inicio=inicio_futuro, data_fim=None)
+        pedido.status = 'APROVADA'
+        pedido.save(update_fields=['status'])
+
+        self.client.force_login(self.desup)
+        pagina = self.client.get(reverse('core:alertas_carga_desup'))
+        resumo = pagina.context['resumo_p1']
+
+        self.assertEqual(resumo['professores_em_rat_count'], 1)
+        self.assertFalse(resumo['detalhe_rat'][0]['vigente_hoje'])
+        self.assertEqual(resumo['detalhe_rat'][0]['proximo_inicio'], inicio_futuro)
+        self.assertContains(pagina, f'Inicia em {inicio_futuro.strftime("%d/%m/%Y")}')
