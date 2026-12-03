@@ -90,13 +90,21 @@ class FaqView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
         unidade = self.request.user.perfil == 'COORDENADOR_UNIDADE'
         return [
             ('Como consultar os professores?',
-             'Abra Professores no menu lateral. Pesquise por nome, ID funcional ou matrícula e refine com os filtros disponíveis. A visão da unidade apresenta os vínculos da própria unidade.'),
+             'Abra Professores no menu lateral. Pesquise por nome, ID funcional, matrícula ou área de atuação e refine com os filtros disponíveis. A visão da unidade apresenta os vínculos da própria unidade; o saldo de horas por docente também pode ser consultado no Dashboard.'),
             ('Como atualizar a equipe diretiva?',
-             'Abra Equipe diretiva no menu lateral. Clique em um cargo para consultar ocupantes e as ações disponíveis. Use Preencher cargo ou Adicionar ocupante quando houver vaga. A redução de carga da unidade é definida pela DESUP.' if unidade else
-             'Abra Equipe diretiva e selecione a unidade. Clique em um cargo para consultar e gerenciar seus ocupantes. A engrenagem permite editar o cargo e a redução da unidade selecionada.'),
+             'Abra Equipe diretiva no menu lateral. Clique em um cargo para consultar ocupantes, alertas de atuação em sala e as ações disponíveis (Atualizar, Encerrar ou Excluir cadastro indevido). Use Preencher cargo ou Adicionar ocupante quando houver vaga. A redução de carga da unidade é definida pela DESUP.' if unidade else
+             'Abra Equipe diretiva e selecione a unidade. Clique em um cargo para consultar e gerenciar seus ocupantes. A engrenagem permite editar o cargo e a redução padrão da unidade selecionada.'),
+            ('Como preencher ou acompanhar a alocação curricular?',
+             'Abra Alocação no menu lateral e clique no cartão da matriz e turno desejados. Dentro da matriz, filtre por Período ou Situação da Alocação, selecione o docente (ou Sem professor (carência) / Não oferecido), use Adicionar para mais de uma turma e clique em Salvar Alocações.' if unidade else
+             'Abra Alocação, selecione a unidade e clique no cartão da matriz e turno desejados. É possível filtrar por período e situação, ajustar docentes ou carências e clicar em Aprovar Alocação quando não houver pendências em nenhuma matriz da unidade.'),
             ('Como registrar e acompanhar justificativas extracurriculares?',
-             'Abra Extracurriculares. Use Nova justificativa para registrar as atividades; a aba Rascunhos permite continuar os registros ainda não enviados. Na aba Justificativas, consulte os envios e seus status. Alterações nessa área respeitam a janela de entrega.' if unidade else
-             'Abra Extracurriculares para consultar pendências e justificativas. Use a pesquisa e os filtros de semestre, unidade, status e tipo de justificativa para localizar os registros e acompanhar a análise.'),
+             'Abra Extracurriculares. Use Registrar nova justificativa para criar registros em lote; a aba Rascunhos permite continuar registros ainda não enviados. Nas abas Orientação de TCC, Extensão, Redução de CH e Licença, consulte os envios e seus status; em Supervisão de Estágio, cadastre atividades de estágio. O processo SEI é opcional e alterações respeitam a janela de entrega.' if unidade else
+             'Abra Extracurriculares e alterne entre as abas Pendentes, Reprovados e Aprovados. Use a pesquisa e o botão Filtros (semestre, tipo de justificativa, unidade e vínculo empregatício) para localizar registros, definir horas a aprovar, salvar o parecer, excluir ou cancelar uma aprovação.'),
+            ('Como solicitar professor de outra unidade, novo cadastro ou RAT?',
+             'Em Professores, use Solicitar Cadastro de Professor ou Solicitar Professor de Outra Unidade. Para Regime Adicional de Trabalho, abra RAT no menu lateral e escolha um professor com ID funcional e carga regular completa. Os pedidos seguem para decisão da DESUP.' if unidade else
+             'Abra Solicitações no menu lateral para analisar pedidos de cadastro, cessão e RAT enviados pelas unidades, filtrando por situação, tipo, unidade solicitante e vínculo empregatício.'),
+            ('Como alterar minha senha ou configurar avisos por e-mail?',
+             'Clique no seu e-mail no canto superior direito e acesse Configurações. Nessa tela você altera sua senha; usuários da DESUP também podem gerenciar preferências pessoais de recebimento de e-mails por unidade.'),
             ('A janela de entrega está fechada. O suporte libera alterações?',
              'Não. O suporte técnico não abre janelas nem altera dados. Na área de alocação ou de extracurriculares, use Solicitar abertura no aviso de janela fechada para seguir o fluxo administrativo existente.' if unidade else
              'O suporte técnico não abre janelas nem altera dados. A gestão das janelas de entrega permanece na opção Entrega do menu lateral.'),
