@@ -586,6 +586,7 @@ class DecisaoSolicitacaoProfessorForm(forms.Form):
         widget=forms.Textarea(attrs={"class": _INPUT_CSS, "rows": 3}),
         required=False,
     )
+    usar_professor_existente = forms.BooleanField(required=False)
 
     def clean(self):
         cleaned = super().clean()
