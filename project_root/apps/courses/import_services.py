@@ -415,7 +415,7 @@ class MatrixRowPreview:
     message: str = ""
 
 
-def parse_matrix_rows(rows):
+def parse_matrix_rows(rows, rotulo_etapa='Período'):
     """Resolve cada linha da planilha pelo par nome + carga horária.
 
     Um nome igual com carga horária diferente representa uma oferta específica
@@ -441,13 +441,15 @@ def parse_matrix_rows(rows):
             ))
             continue
 
-        periodo_normalizado = _normalizar_periodo_matriz(periodo)
+        periodo_normalizado = _normalizar_periodo_matriz(periodo, rotulo_etapa)
         if not periodo_normalizado:
             previews.append(MatrixRowPreview(
                 i, periodo, codigo, nome, status="error",
                 message=(
                     "Período ausente ou inválido — informe um valor entre "
-                    "1º e 8º período na coluna Período."
+                    + ("1º e 8º período na coluna Período."
+                       if rotulo_etapa == 'Período'
+                       else f"1º e 9º ({rotulo_etapa.lower()}) na coluna Período.")
                 ),
             ))
             continue

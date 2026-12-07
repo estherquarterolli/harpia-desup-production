@@ -472,13 +472,13 @@ class UnidadeListView(UnidadeBaseView, ListView):
 
 class UnidadeCreateView(UnidadeBaseView, CreateView):
     model = Unidade
-    fields = ['nome', 'sigla', 'status']
+    fields = ['nome', 'sigla', 'status', 'oferece_cap']
     template_name = 'core/unidade_form.html'
     success_url = reverse_lazy('core:unidade_list')
 
 class UnidadeUpdateView(UnidadeBaseView, UpdateView):
     model = Unidade
-    fields = ['nome', 'sigla', 'status']
+    fields = ['nome', 'sigla', 'status', 'oferece_cap']
     template_name = 'core/unidade_form.html'
     success_url = reverse_lazy('core:unidade_list')
 
@@ -500,12 +500,33 @@ class CursoListView(CursoBaseView, ListView):
     paginate_by = 20
 
     def get_queryset(self):
-        return CourseUnit.objects.filter(unidade_id=self.kwargs['unidade_pk']).order_by('curso__nome')
+        return CourseUnit.objects.filter(unidade_id=self.kwargs['unidade_pk']).select_related('curso').order_by('curso__nome')
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['unidade'] = self.get_unidade()
         return ctx
+
+def configurar_campo_modalidade(form, unidade):
+    """Modalidade do curso: só unidades que oferecem CAP escolhem entre Superior e CAP.
+
+    Nas demais, o campo vira fixo em Ensino Superior (comportamento anterior).
+    """
+    from apps.courses import niveis
+
+    campo = form.fields['modalidade']
+    campo.label = 'Modalidade de ensino'
+    campo.required = True
+    if unidade is not None and unidade.oferece_cap:
+        campo.choices = niveis.MODALIDADE_CHOICES
+    else:
+        atual = form.instance.modalidade if form.instance.pk else niveis.SUPERIOR
+        campo.choices = [(c, n) for c, n in niveis.MODALIDADE_CHOICES if c in {niveis.SUPERIOR, atual}]
+        campo.initial = atual
+        if len(campo.choices) == 1:
+            campo.disabled = True
+            campo.initial = niveis.SUPERIOR
+
 
 class CursoOfertaForm(forms.ModelForm):
     """
@@ -522,7 +543,11 @@ class CursoOfertaForm(forms.ModelForm):
 
     class Meta:
         model = Course
-        fields = ['nome', 'sigla']
+        fields = ['nome', 'sigla', 'modalidade']
+
+    def __init__(self, *args, unidade=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        configurar_campo_modalidade(self, unidade)
 
     def validate_unique(self):
         return
@@ -532,6 +557,11 @@ class CursoCreateView(CursoBaseView, CreateView):
     model = Course
     form_class = CursoOfertaForm
     template_name = 'core/curso_form.html'
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['unidade'] = self.get_unidade()
+        return kwargs
 
     def get_success_url(self):
         return reverse_lazy('core:curso_list', kwargs={'unidade_pk': self.kwargs['unidade_pk']})
@@ -544,6 +574,13 @@ class CursoCreateView(CursoBaseView, CreateView):
             Q(sigla=curso.sigla) | Q(nome=curso.nome)
         ).first()
         if curso_existente:
+            if curso_existente.modalidade != form.cleaned_data.get('modalidade'):
+                messages.warning(
+                    self.request,
+                    f'O curso "{curso_existente.nome}" já existe como '
+                    f'{curso_existente.get_modalidade_display()}; a modalidade existente foi mantida. '
+                    'Para trocar, edite o curso.',
+                )
             curso = curso_existente
         else:
             curso.save()
@@ -556,10 +593,44 @@ class CursoCreateView(CursoBaseView, CreateView):
         ctx['unidade'] = self.get_unidade()
         return ctx
 
+class CursoEdicaoForm(forms.ModelForm):
+    """Edição de curso (mantém a validação de unicidade padrão) + modalidade."""
+
+    class Meta:
+        model = Course
+        fields = ['nome', 'sigla', 'modalidade']
+
+    def __init__(self, *args, unidade=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        configurar_campo_modalidade(self, unidade)
+
+
 class CursoUpdateView(CursoBaseView, UpdateView):
     model = Course
-    fields = ['nome', 'sigla']
+    form_class = CursoEdicaoForm
     template_name = 'core/curso_form.html'
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['unidade'] = self.get_unidade()
+        return kwargs
+
+    def form_valid(self, form):
+        from apps.courses.modalidade_services import alterar_modalidade_curso
+
+        modalidade_antiga = Course.objects.filter(pk=form.instance.pk).values_list('modalidade', flat=True).first()
+        nova = form.cleaned_data.get('modalidade')
+        curso = form.save(commit=False)
+        # Mantém o valor antigo no objeto até o serviço trocar e recalcular as matrizes.
+        curso.modalidade = modalidade_antiga or curso.modalidade
+        curso.save()
+        atualizados = alterar_modalidade_curso(curso, nova) if nova and nova != modalidade_antiga else 0
+        if atualizados:
+            messages.info(
+                self.request,
+                f'Modalidade alterada: {atualizados} componente(s) de matriz foram recalculados.',
+            )
+        return HttpResponseRedirect(self.get_success_url())
 
     def get_object(self, queryset=None):
         # CORR-029: o vínculo tem de pertencer à unidade da URL. Sem o filtro, a

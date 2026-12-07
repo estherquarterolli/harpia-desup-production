@@ -212,6 +212,9 @@ class CurriculumMatrixFormsetMixin:
         }
         if self.request.method in ('POST', 'PUT'):
             kwargs['data'] = self.request.POST
+        # Modalidade do curso da matriz: define divisor (÷20/÷40) e rótulo da etapa.
+        curso = getattr(self.object, 'curso', None) if self.object is not None else None
+        kwargs['form_kwargs'] = {'modalidade': curso.modalidade if curso else None}
         return MatrixComponentFormSet(**kwargs)
 
     def get_context_data(self, **kwargs):
@@ -246,6 +249,22 @@ class CurriculumMatrixFormsetMixin:
         import json
         mapping = {c.id: {"codigo": c.codigo, "carga_horaria": c.carga_horaria_padrao} for c in CurricularComponent.objects.all()}
         ctx['component_codes_json'] = json.dumps(mapping)
+
+        # Divisor/rótulos por modalidade: a tela recalcula créditos ao trocar o curso.
+        from . import niveis
+        ctx['modalidades_json'] = json.dumps({
+            str(c.pk): {
+                'divisor': niveis.regras_de(c.modalidade).divisor,
+                'rotulo_credito': niveis.regras_de(c.modalidade).rotulo_credito,
+                'rotulo_etapa': niveis.regras_de(c.modalidade).rotulo_etapa,
+            }
+            for c in Course.objects.only('pk', 'modalidade')
+        })
+        curso_atual = getattr(matrix, 'curso', None) if matrix else None
+        regras_atuais = niveis.regras_de(curso_atual.modalidade if curso_atual else None)
+        ctx['divisor_semanal'] = regras_atuais.divisor
+        ctx['rotulo_credito'] = regras_atuais.rotulo_credito
+        ctx['rotulo_etapa'] = regras_atuais.rotulo_etapa
 
         return ctx
 
@@ -416,6 +435,7 @@ class CurriculumMatrixDetailView(MatrixBaseView, DetailView):
         componentes = list(self.object.componentes_da_matriz.select_related('componente_curricular'))
         ctx['componentes'] = componentes
         ctx['total_creditos'] = sum(c.creditos or 0 for c in componentes)
+        ctx['rotulo_credito'] = self.object.rotulo_credito
         ctx['total_ha'] = sum(c.carga_horaria or 0 for c in componentes)
         ctx['total_hr'] = sum(c.hr_total for c in componentes)
         ctx['is_desup'] = self.request.user.perfil == 'DESUP' or self.request.user.is_superuser
@@ -775,7 +795,13 @@ class MatrixImportRowsView(LoginRequiredMixin, PerfilRequiredMixin, View):
         if not rows:
             return JsonResponse({'erro': 'Nenhuma linha de dados encontrada na planilha.'}, status=400)
 
-        previews = parse_matrix_rows(rows)
+        # Modalidade do curso informado na tela (padrão: superior, semestral ÷20).
+        from . import niveis
+        curso_id = request.POST.get('curso') or request.GET.get('curso')
+        curso_imp = Course.objects.filter(pk=curso_id).first() if str(curso_id or '').isdigit() else None
+        regras_imp = niveis.regras_de(curso_imp.modalidade if curso_imp else None)
+        divisor_imp = regras_imp.divisor
+        previews = parse_matrix_rows(rows, regras_imp.rotulo_etapa)
         erros = [p for p in previews if p.status == 'error']
         componentes = [
             {
@@ -784,8 +810,8 @@ class MatrixImportRowsView(LoginRequiredMixin, PerfilRequiredMixin, View):
                 'carga_horaria': p.carga_horaria,
                 # Mesma derivação de MatrixComponent.save()/MatrixComponentForm.clean() —
                 # o front só copia esses valores, não recalcula (evita divergir da regra do servidor).
-                'creditos': p.carga_horaria // 20,
-                'carga_horaria_semanal': round(p.carga_horaria / 20, 2),
+                'creditos': p.carga_horaria // divisor_imp,
+                'carga_horaria_semanal': round(p.carga_horaria / divisor_imp, 2),
                 'componente_curricular': p.componente_curricular_id or '',
                 'componente_curricular_nome': p.nome if p.componente_curricular_id else '',
                 'nome_temporario': '' if p.componente_curricular_id else p.nome,

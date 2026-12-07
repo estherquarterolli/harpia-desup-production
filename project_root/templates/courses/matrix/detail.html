@@ -92,7 +92,7 @@
               <th class="px-4 py-3">Período</th>
               <th class="px-4 py-3">Cód</th>
               <th class="px-4 py-3">Disciplina</th>
-              <th class="px-4 py-3">Crédito</th>
+              <th class="px-4 py-3">{{ rotulo_credito|default:"Crédito" }}</th>
               <th class="px-4 py-3">HA</th>
               <th class="px-4 py-3">HR</th>
             </tr>
@@ -111,7 +111,7 @@
               <td class="px-4 py-3 font-bold text-slate-800">
                 {{ comp.nome_disciplina }}
               </td>
-              <td class="px-4 py-3" data-label="Crédito">{{ comp.creditos }}</td>
+              <td class="px-4 py-3" data-label="{{ rotulo_credito|default:'Crédito' }}">{{ comp.creditos }}</td>
               <td class="px-4 py-3" data-label="HA">{{ comp.carga_horaria }}h</td>
               <td class="px-4 py-3" data-label="HR">{{ comp.hr_total|hhmm }}</td>
             </tr>
@@ -126,7 +126,7 @@
             <tr>
               <td class="px-4 py-3"></td>
               <td class="px-4 py-3 uppercase text-xs tracking-wider" colspan="3">Total da matriz ({{ componentes|length }} componente{{ componentes|length|pluralize }})</td>
-              <td class="px-4 py-3" data-label="Crédito">{{ total_creditos }}</td>
+              <td class="px-4 py-3" data-label="{{ rotulo_credito|default:'Crédito' }}">{{ total_creditos }}</td>
               <td class="px-4 py-3" data-label="HA">{{ total_ha }}h</td>
               <td class="px-4 py-3" data-label="HR">{{ total_hr|hhmm }}</td>
             </tr>
@@ -138,7 +138,7 @@
       {# Soma dos componentes marcados — aparece só quando há seleção #}
       <div id="soma-selecao" class="hidden items-center justify-between flex-wrap gap-x-6 gap-y-1 px-6 py-3 bg-blue-50 border-t border-blue-100 text-sm text-[#025c9f]" aria-live="polite">
         <span class="font-black uppercase text-xs tracking-wider"><span id="soma-qtd">0</span> selecionado(s)</span>
-        <span class="font-bold">Crédito: <span id="soma-cred">0</span></span>
+        <span class="font-bold">{{ rotulo_credito|default:"Crédito" }}: <span id="soma-cred">0</span></span>
         <span class="font-bold">HA: <span id="soma-ha">0</span>h</span>
         <span class="font-bold">HR: <span id="soma-hr">0,00</span>h</span>
         <button type="button" id="soma-limpar" class="text-xs font-bold underline hover:no-underline">Limpar seleção</button>

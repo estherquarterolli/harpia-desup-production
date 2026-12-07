@@ -42,6 +42,24 @@
         {% if form.sigla.errors %}<p class="text-red-500 text-xs mt-1">{{ form.sigla.errors.0 }}</p>{% endif %}
       </div>
 
+      <div>
+        <label class="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">Modalidade de ensino</label>
+        <select name="modalidade" {% if form.modalidade.field.disabled %}disabled{% endif %}
+          class="w-full px-4 py-2.5 border border-slate-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-[#025c9f]/30 focus:border-[#025c9f] outline-none transition">
+          {% for valor, rotulo in form.modalidade.field.choices %}
+            <option value="{{ valor }}" {% if form.modalidade.value == valor %}selected{% endif %}>{{ rotulo }}</option>
+          {% endfor %}
+        </select>
+        {% if unidade.oferece_cap %}
+          <p class="text-xs text-slate-400 mt-1">
+            CAP é anual: tempos por semana = carga horária ÷ 40 (superior e EJA/técnico subsequente: ÷ 20).
+          </p>
+        {% else %}
+          <p class="text-xs text-slate-400 mt-1">Esta unidade trabalha só com ensino superior. Para liberar o CAP, marque “Oferece CAP” no cadastro da unidade.</p>
+        {% endif %}
+        {% if form.modalidade.errors %}<p class="text-red-500 text-xs mt-1">{{ form.modalidade.errors.0 }}</p>{% endif %}
+      </div>
+
       <div class="flex gap-3 pt-2">
         <button type="submit"
           class="flex-1 bg-[#025c9f] hover:bg-[#153e70] text-white font-bold py-2.5 rounded-lg text-sm transition-colors">

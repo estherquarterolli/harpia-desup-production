@@ -48,6 +48,14 @@ class Unidade(models.Model):
         verbose_name='Ativo',
         help_text='Define se a unidade está ativa ou inativa.'
     )
+    oferece_cap = models.BooleanField(
+        default=False,
+        verbose_name='Oferece CAP',
+        help_text=(
+            'Marque quando a unidade também oferece educação básica/técnica (CAP), '
+            'além do ensino superior. Permite escolher a modalidade de cada curso.'
+        ),
+    )
 
     class Meta:
         db_table = 'harpiadb_nucleo_unidade'

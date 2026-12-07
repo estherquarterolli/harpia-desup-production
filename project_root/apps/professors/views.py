@@ -15,7 +15,7 @@ from apps.core.models import Notificacao, SolicitacaoProfessorExterno, Unidade
 from .forms import ProfessorForm, SolicitacaoCadastroProfessorForm, SolicitacaoCessaoProfessorForm
 from .models import ContractType, Professor, filtro_vinculo_empregaticio
 from .services import (
-    _bulk_ch_alocada, _bulk_ch_justificada, excluir_professor, motivo_exclusao_bloqueada,
+    _bulk_ch_alocada, _bulk_ch_justificada, anotar_regencia_cap, excluir_professor, motivo_exclusao_bloqueada,
 )
 
 
@@ -71,7 +71,7 @@ def enriquecer_professores_com_carga(professores, unidade_atual=None):
     professores e pela visão geral do dashboard da unidade (mesmas colunas).
     """
     resultado = {'colunas_cursos': []}
-    professores_list = list(professores)
+    professores_list = anotar_regencia_cap(professores)
     professor_ids = [p.pk for p in professores_list]
     ch_alocada_map = _bulk_ch_alocada(professor_ids)
     ch_justificada_map = _bulk_ch_justificada(professor_ids)
@@ -842,7 +842,7 @@ def htmx_tabela_alocacao(request):
     # Mesmo motivo do ProfessorListView: ch_justificada/ch_nao_alocada/
     # percentual_alocado como property por linha vira N+1 (essa tabela carrega
     # sozinha via hx-trigger="load" assim que a página abre).
-    professores = list(page_obj.object_list)
+    professores = anotar_regencia_cap(page_obj.object_list)
     professor_ids = [p.pk for p in professores]
     ch_alocada_map = _bulk_ch_alocada(professor_ids)
     ch_justificada_map = _bulk_ch_justificada(professor_ids)

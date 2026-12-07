@@ -82,8 +82,11 @@ def alocacoes_vigentes(semestre=None):
 
 
 def carga_da_linha(componente):
-    """HA semanal do componente, gravada em `carga_horaria_contabilizada`."""
-    return (Decimal(componente.carga_horaria or 0) / Decimal(20)).quantize(
+    """HA semanal do componente, gravada em `carga_horaria_contabilizada`.
+
+    Divisor da modalidade: 20 semanas (semestral) ou 40 (CAP anual).
+    """
+    return (Decimal(componente.carga_horaria or 0) / Decimal(componente.divisor_semanal)).quantize(
         Decimal('0.01'), rounding=ROUND_HALF_UP
     )
 
@@ -241,6 +244,16 @@ def definir_escolha(componente, unidade, valor, linha_id=None, usuario=None):
         except (ValueError, AlocacaoTurmaDocente.DoesNotExist):
             raise AlocacaoError('Linha de alocação não encontrada.', status=404)
 
+    # CAP com professor único: componente de regência de uma turma é alterado
+    # trocando o(a) regente da turma, não linha a linha.
+    if linha.pk and linha.turma_id and componente.na_regencia:
+        raise AlocacaoError(
+            'Este componente faz parte da regência da turma. '
+            'Para trocar o professor, altere o(a) regente da turma.',
+            status=409,
+        )
+
+    aviso_area = _aviso_area_conhecimento(componente, docente)
     linha.docente = docente
     linha.carga_horaria_contabilizada = carga_da_linha(componente)
     linha.compartilhado = componente.compartilhado
@@ -253,6 +266,11 @@ def definir_escolha(componente, unidade, valor, linha_id=None, usuario=None):
         mensagem = f'Componente {nome} marcado como Sem professor (carência declarada).'
     else:
         mensagem = f'Docente alocado para {nome} com sucesso!'
+        if aviso_area:
+            mensagem += ' ' + aviso_area
+        aviso_dias = _aviso_disponibilidade_dias(componente, docente)
+        if aviso_dias:
+            mensagem += ' ' + aviso_dias
     return mensagem, linha, False
 
 
@@ -267,6 +285,10 @@ def remover_linha(componente, unidade, linha_id):
         linha = linhas.get(pk=int(linha_id))
     except (ValueError, TypeError, AlocacaoTurmaDocente.DoesNotExist):
         raise AlocacaoError('Linha de alocação não encontrada.', status=404)
+    if linha.turma_id:
+        raise AlocacaoError(
+            'Esta linha pertence a uma turma do CAP. Remova a turma para excluí-la.', status=409
+        )
     linha.delete()
     recalcular_status(componente, alocacao)
     return f'Linha removida de {componente.nome_disciplina}.'
@@ -297,3 +319,282 @@ def atribuir_docente(componente, professor, unidade=None):
     """
     unidade = unidade or componente.matriz.unidades.order_by('pk').first()
     return definir_escolha(componente, unidade, str(professor.pk))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CAP — regras por modalidade
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _aviso_area_conhecimento(componente, docente):
+    """Anos Finais (CAP): o professor deve ser da área do conhecimento do componente.
+
+    É aviso, não bloqueio: `Professor.area_atuacao` é texto livre e muitos cadastros
+    ainda não o preenchem; bloquear travaria a alocação por inconsistência de cadastro.
+    """
+    from apps.courses import niveis
+
+    if docente is None or not componente.regras_modalidade.exige_area_conhecimento:
+        return ''
+    area = (componente.area_conhecimento or '').strip()
+    if not area:
+        return ''
+    if niveis.areas_compativeis(docente.area_atuacao, area):
+        return ''
+    atuacao = (docente.area_atuacao or '').strip() or 'não informada'
+    return (
+        f'Atenção: {componente.nome_disciplina} é da área "{area}" e a área de atuação de '
+        f'{docente.nome} é "{atuacao}".'
+    )
+
+
+def _aviso_disponibilidade_dias(componente, docente):
+    """Anos Finais (CAP): mínimo de dias na unidade por semana e teto de horas por dia.
+
+    Só avisa quando o professor tem disponibilidade cadastrada e ela é insuficiente
+    para a carga que ele passa a ter no componente (mín. 2 dias; máx. 8h por dia).
+    """
+    from apps.courses import niveis
+
+    regras = componente.regras_modalidade
+    if docente is None or not regras.min_dias_semana:
+        return ''
+    dias = set(docente.disponibilidades.values_list('dia_semana', flat=True))
+    if not dias:
+        return ''
+    necessarios = niveis.dias_minimos_para_carga(carga_da_linha(componente), regras)
+    if len(dias) >= necessarios:
+        return ''
+    return (
+        f'Atenção: {docente.nome} tem disponibilidade em {len(dias)} dia(s) por semana; '
+        f'esta carga exige ao menos {necessarios} (mínimo {regras.min_dias_semana} dias, '
+        f'até {regras.max_horas_dia}h por dia).'
+    )
+
+
+def _componentes_da_etapa(matriz, etapa):
+    from apps.courses.models import MatrixComponent
+
+    return list(
+        MatrixComponent.objects.filter(matriz=matriz, periodo=etapa)
+        .exclude(status=MatrixComponent.StatusChoices.NAO_OFERECIDA)
+        .select_related('componente_curricular', 'matriz', 'matriz__curso')
+        .order_by('pk')
+    )
+
+
+def etapas_da_matriz(matriz):
+    """Etapas (ex.: "1º Ano") que a matriz tem, em ordem numérica."""
+    from apps.courses.models import MatrixComponent
+
+    etapas = set(
+        MatrixComponent.objects.filter(matriz=matriz).values_list('periodo', flat=True).distinct()
+    )
+
+    def chave(valor):
+        digitos = ''.join(c for c in str(valor) if c.isdigit())[:1]
+        return (int(digitos) if digitos else 99, str(valor))
+
+    return sorted((e for e in etapas if e), key=chave)
+
+
+def horas_regencia_da_etapa(matriz, etapa):
+    """Soma dos tempos semanais dos componentes que entram na regência da etapa."""
+    return sum(
+        (carga_da_linha(c) for c in _componentes_da_etapa(matriz, etapa) if c.na_regencia),
+        Decimal('0'),
+    )
+
+
+def _proxima_letra_turma(matriz, semestre, unidade, etapa):
+    from apps.courses.models import ClassGroup
+
+    usadas = set(
+        ClassGroup.objects.filter(
+            matriz_curricular=matriz, ano_semestre=semestre, unidade=unidade, etapa=etapa
+        ).values_list('identificador', flat=True)
+    )
+    for letra in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ':
+        identificador = f'{unidade.sigla} {etapa} {letra}'
+        if identificador not in usadas:
+            return identificador
+    raise AlocacaoError('Limite de turmas por etapa atingido.', status=400)
+
+
+@transaction.atomic
+def criar_turma_cap(matriz, unidade, etapa, usuario=None):
+    """Cria uma turma do CAP (um professor por turma) já com os componentes padrão.
+
+    Para cada componente da etapa abre uma linha de alocação sem docente (carência
+    declarada) — o(a) regente é definido(a) depois, em `definir_regente`.
+    Devolve (turma, mensagem).
+    """
+    from apps.courses.models import ClassGroup
+
+    regras = matriz.regras_modalidade
+    if not regras.professor_unico_por_turma:
+        raise AlocacaoError(
+            'Esta matriz não usa turma com professor único '
+            '(Educação Infantil, Anos Iniciais e Educação Especial).',
+            status=400,
+        )
+    if unidade is None or not matriz.unidades.filter(pk=unidade.pk).exists():
+        raise AlocacaoError('A unidade não oferece esta matriz.', status=400)
+    if etapa not in etapas_da_matriz(matriz):
+        raise AlocacaoError('Etapa inexistente nesta matriz.', status=400)
+    componentes = _componentes_da_etapa(matriz, etapa)
+    if not componentes:
+        raise AlocacaoError('A etapa não tem componentes oferecidos para formar a turma.', status=400)
+
+    semestre = semestre_atual()
+    alocacao = obter_alocacao_curricular(componentes[0], unidade)
+    turma = ClassGroup.objects.create(
+        matriz_curricular=matriz,
+        ano_semestre=semestre,
+        identificador=_proxima_letra_turma(matriz, semestre, unidade, etapa),
+        unidade=unidade,
+        etapa=etapa,
+    )
+    for comp in componentes:
+        linha = AlocacaoTurmaDocente.objects.create(
+            alocacao_curricular=alocacao,
+            componente_matriz=comp,
+            turma=turma,
+            carga_horaria_contabilizada=carga_da_linha(comp),
+            compartilhado=comp.compartilhado,
+        )
+        _sincronizar_carencia(linha)
+        recalcular_status(comp, alocacao)
+
+    mensagem = f'Turma {turma.identificador} criada com {len(componentes)} componente(s).'
+    esperado = Decimal(str(niveis_carga_regencia()))
+    horas = horas_regencia_da_etapa(matriz, etapa)
+    if horas != esperado:
+        mensagem += (
+            f' Atenção: a regência desta etapa soma {horas} tempos por semana e o(a) regente '
+            f'completa {esperado}h; confira a matriz ou marque os componentes de professor '
+            f'específico (Arte, Educação Física, Inglês) como fora da regência.'
+        )
+    return turma, mensagem
+
+
+def niveis_carga_regencia():
+    from apps.courses import niveis
+
+    return niveis.carga_regencia_horas()
+
+
+def _linhas_regencia(turma):
+    return AlocacaoTurmaDocente.objects.filter(
+        turma=turma, componente_matriz__na_regencia=True
+    ).select_related('componente_matriz', 'alocacao_curricular')
+
+
+@transaction.atomic
+def definir_regente(turma, valor, unidade, usuario=None):
+    """Define o(a) professor(a) regente da turma (ou remove com SEM_PROFESSOR).
+
+    O regente assume todos os componentes da regência; os de professor específico
+    (`na_regencia=False`) continuam sendo alocados um a um. Devolve (mensagem, docente).
+    """
+    from apps.courses.models import ClassGroup
+    from apps.professors.models import Professor
+
+    turma = ClassGroup.objects.select_for_update().get(pk=turma.pk)
+    if turma.unidade_id != getattr(unidade, 'pk', None):
+        raise AlocacaoError('A turma não pertence a esta unidade.', status=403)
+
+    docente = None
+    if valor not in (SEM_PROFESSOR, '', None):
+        if usuario and getattr(usuario, 'perfil', None) == 'COORDENADOR_UNIDADE' and not usuario.is_superuser:
+            if not professor_autorizado_para_unidade(valor, unidade.pk):
+                raise AlocacaoError(
+                    'Acesso negado: docente não vinculado a esta unidade e sem cessão autorizada.',
+                    status=403,
+                )
+        try:
+            docente = Professor.objects.get(pk=int(valor))
+        except (ValueError, TypeError, Professor.DoesNotExist):
+            raise AlocacaoError('Professor não encontrado.', status=404)
+
+        outra = (
+            ClassGroup.objects.filter(
+                docente_regente=docente,
+                ano_semestre=turma.ano_semestre,
+                matriz_curricular__is_vigente=True,
+            )
+            .exclude(pk=turma.pk)
+            .first()
+        )
+        if outra is not None:
+            raise AlocacaoError(
+                f'{docente.nome} já é regente da turma {outra.identificador} neste semestre. '
+                'Um(a) professor(a) rege uma turma por vez.',
+                status=409,
+            )
+
+    turma.docente_regente = docente
+    turma.save(update_fields=['docente_regente'])
+
+    for linha in _linhas_regencia(turma).select_for_update():
+        linha.docente = docente
+        linha.save(update_fields=['docente', 'atualizado_em'])
+        _sincronizar_carencia(linha)
+        recalcular_status(linha.componente_matriz, linha.alocacao_curricular)
+
+    if docente is None:
+        return f'Turma {turma.identificador}: regência marcada como sem professor.', None
+
+    mensagem = f'{docente.nome} é o(a) regente da turma {turma.identificador}.'
+    fora_da_turma = (
+        AlocacaoTurmaDocente.objects.filter(
+            alocacao_curricular__semestre=turma.ano_semestre,
+            componente_matriz__matriz__is_vigente=True,
+            docente=docente,
+        )
+        .exclude(turma=turma)
+        .exists()
+    )
+    if fora_da_turma:
+        mensagem += (
+            ' Atenção: o(a) professor(a) já tem outras aulas alocadas; '
+            'a regência já completa a carga em sala (24h).'
+        )
+    return mensagem, docente
+
+
+@transaction.atomic
+def remover_turma_cap(turma, unidade):
+    """Exclui a turma e suas linhas de alocação (e carências)."""
+    from apps.courses.models import ClassGroup
+
+    turma = ClassGroup.objects.select_for_update().get(pk=turma.pk)
+    if turma.unidade_id != getattr(unidade, 'pk', None):
+        raise AlocacaoError('A turma não pertence a esta unidade.', status=403)
+    linhas = list(
+        AlocacaoTurmaDocente.objects.filter(turma=turma).select_related(
+            'componente_matriz', 'alocacao_curricular'
+        )
+    )
+    nome = turma.identificador
+    AlocacaoTurmaDocente.objects.filter(turma=turma).delete()
+    turma.delete()
+    for linha in linhas:
+        recalcular_status(linha.componente_matriz, linha.alocacao_curricular)
+    return f'Turma {nome} removida.'
+
+
+def turmas_cap_da_matriz(matriz, unidade):
+    """Turmas CAP do semestre atual na unidade, com regente e linhas (sem N+1)."""
+    from apps.courses.models import ClassGroup
+
+    return list(
+        ClassGroup.objects.filter(
+            matriz_curricular=matriz, unidade=unidade, ano_semestre=semestre_atual()
+        )
+        .select_related('docente_regente')
+        .prefetch_related(
+            'docente_regente__readaptacoes',
+            'alocacoes_turma_docente__componente_matriz',
+        )
+        .order_by('etapa', 'identificador')
+    )

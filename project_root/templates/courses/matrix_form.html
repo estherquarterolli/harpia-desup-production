@@ -170,7 +170,7 @@
         <div class="col-span-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Código</div>
         <div class="col-span-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Período</div>
         <div class="col-span-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">CH Total</div>
-        <div class="col-span-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Créditos</div>
+        <div class="col-span-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider"><span class="rotulo-credito">{% if rotulo_credito == "Tempos por semana" %}Tempos por semana{% else %}Créditos{% endif %}</span></div>
         <div class="col-span-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">CH Sem.</div>
         <div class="col-span-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider text-right">Remover</div>
       </div>
@@ -239,7 +239,7 @@
 
             <!-- Créditos -->
             <div class="col-span-4 md:col-span-1 text-center">
-              <label class="md:hidden text-[10px] font-bold text-slate-400 uppercase mb-1 block text-left">Créditos</label>
+              <label class="md:hidden text-[10px] font-bold text-slate-400 uppercase mb-1 block text-left"><span class="rotulo-credito">{% if rotulo_credito == "Tempos por semana" %}Tempos por semana{% else %}Créditos{% endif %}</span></label>
               {{ component_form.creditos }}
             </div>
 
@@ -311,11 +311,53 @@
 </div>
 
 {{ component_codes_json|json_script:"component-codes-data" }}
+{{ modalidades_json|json_script:"modalidades-data" }}
 
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
 // Mapeamento global de componentes e códigos/CH padrão
 const COMPONENT_CODES = JSON.parse(document.getElementById('component-codes-data').textContent);
+
+// Modalidade do curso escolhido: divisor semanal (÷20 semestral / ÷40 anual no CAP),
+// rótulo de "Créditos" ("Tempos por semana" no CAP) e rótulo da etapa.
+// Espelha apps/courses/niveis.py — o servidor recalcula tudo ao salvar.
+const MODALIDADES = JSON.parse(document.getElementById('modalidades-data').textContent);
+const MODALIDADE_PADRAO = {divisor: {{ divisor_semanal|default:20 }}, rotulo_credito: '{{ rotulo_credito|default:"Crédito" }}', rotulo_etapa: '{{ rotulo_etapa|default:"Período" }}'};
+function modalidadeAtual() {
+  const sel = document.getElementById('id_curso');
+  if (sel && sel.value && MODALIDADES[sel.value]) return MODALIDADES[sel.value];
+  if (sel && !sel.value) return {divisor: 20, rotulo_credito: 'Crédito', rotulo_etapa: 'Período'};
+  return MODALIDADE_PADRAO;
+}
+function divisorAtual() { return modalidadeAtual().divisor || 20; }
+// Ao trocar o curso: rótulo da coluna, opções de etapa (Período/Ano/Semestre) e
+// recálculo de créditos / CH semanal das linhas já preenchidas.
+function aplicarModalidadeNaTela() {
+  const m = modalidadeAtual();
+  const cap = m.rotulo_credito !== 'Crédito';
+  document.querySelectorAll('.rotulo-credito').forEach(el => { el.textContent = cap ? 'Tempos por semana' : 'Créditos'; });
+  document.querySelectorAll('select[name$="-periodo"]').forEach(sel => {
+    const atual = sel.value;
+    const numero = (String(atual).match(/^([1-9])º/) || [])[1];
+    Array.from(sel.options).forEach(opt => {
+      const n = (opt.value.match(/^([1-9])º (Período|Ano|Semestre)$/) || [])[1];
+      if (n) { opt.value = `${n}º ${m.rotulo_etapa}`; opt.textContent = opt.value; }
+    });
+    if (numero) sel.value = `${numero}º ${m.rotulo_etapa}`;
+  });
+  document.querySelectorAll('.component-row').forEach(row => {
+    const ch = parseInt((row.querySelector('input[name$="-carga_horaria"]') || {}).value || 0);
+    const cred = row.querySelector('input[name$="-creditos"]');
+    const sem = row.querySelector('input[name$="-carga_horaria_semanal"]');
+    if (ch && cred) cred.value = Math.floor(ch / m.divisor);
+    if (ch && sem) sem.value = (ch / m.divisor).toFixed(2);
+  });
+}
+document.addEventListener('DOMContentLoaded', function () {
+  const sel = document.getElementById('id_curso');
+  if (sel) sel.addEventListener('change', aplicarModalidadeNaTela);
+});
+function rotuloEtapaAtual() { return modalidadeAtual().rotulo_etapa || 'Período'; }
 
 // Event delegation para mudanças na tabela de componentes
 const container = document.getElementById('components-container');
@@ -343,10 +385,10 @@ if (container) {
           chInput.value = info.carga_horaria || '';
           
           // Calcular creditos e ch semanal (mesmas regras do servidor —
-          // MatrixComponentForm.clean: creditos = ch // 20, ch semanal = ch / 20).
+          // MatrixComponentForm.clean: creditos = ch // divisor, ch semanal = ch / divisor).
           const ch = parseInt(info.carga_horaria || 0);
-          if (creditosInput) creditosInput.value = Math.floor(ch / 20);
-          if (chSemanalInput) chSemanalInput.value = (ch / 20).toFixed(2);
+          if (creditosInput) creditosInput.value = Math.floor(ch / divisorAtual());
+          if (chSemanalInput) chSemanalInput.value = (ch / divisorAtual()).toFixed(2);
         }
       } else {
         if (codeInput) codeInput.value = '';
@@ -364,8 +406,8 @@ if (container) {
       const chSemanalInput = row.querySelector('input[name$="-carga_horaria_semanal"]');
 
       const ch = parseInt(chInput.value || 0);
-      if (creditosInput) creditosInput.value = Math.floor(ch / 20);
-      if (chSemanalInput) chSemanalInput.value = (ch / 20).toFixed(2);
+      if (creditosInput) creditosInput.value = Math.floor(ch / divisorAtual());
+      if (chSemanalInput) chSemanalInput.value = (ch / divisorAtual()).toFixed(2);
     }
 
     // 3. Toggle "disciplina não cadastrada (temporária)" -> troca o autocomplete
@@ -476,10 +518,10 @@ function copiarMatriz() {
 function normalizarPeriodoComponente(valor) {
   const original = String(valor || '').trim();
   const texto = original.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const inicio = texto.match(/^([1-8])(?:\s|º|°|o|a|$)/);
-  const invertido = texto.match(/(?:semestre|periodo)\s*([1-8])$/);
+  const inicio = texto.match(/^([1-9])(?:\s|º|°|o|a|$)/);
+  const invertido = texto.match(/(?:semestre|periodo|ano)\s*([1-9])$/);
   const numero = inicio?.[1] || invertido?.[1];
-  return numero ? `${numero}º Período` : original;
+  return numero ? `${numero}º ${rotuloEtapaAtual()}` : original;
 }
 
 function preencherLinhaComponente(row, comp) {
@@ -630,6 +672,7 @@ function linhaComponenteVazia(row) {
 
     const formData = new FormData();
     unidades.forEach(u => formData.append('unidades', u));
+    if (cursoSelect && cursoSelect.value) formData.append('curso', cursoSelect.value);
     if (arquivo) formData.append('arquivo', arquivo);
     if (url) formData.append('google_sheets_url', url);
 
@@ -796,7 +839,7 @@ function addComponent() {
     // A linha nova oferece só o padrão atual; cópias adicionam seu legado ao preencher.
     if (s.name.endsWith('-periodo')) {
       Array.from(s.options).forEach(opt => {
-        if (opt.value && !/^[1-8]º Período$/.test(opt.value)) opt.remove();
+        if (opt.value && !/^[1-9]º (Período|Ano|Semestre)$/.test(opt.value)) opt.remove();
       });
     }
     s.selectedIndex = 0;
@@ -948,11 +991,11 @@ if (matrixForm) matrixForm.addEventListener('submit', function() {
     if (codeInput) codeInput.value = item.codigo || '';
     if (chInput && item.carga_horaria) {
       // Espelha as regras do servidor (MatrixComponentForm.clean):
-      // creditos = ch // 20, ch semanal = ch / 20. Os campos são apenas
+      // creditos = ch // divisor, ch semanal = ch / divisor. Os campos são apenas
       // informativos — vêm `disabled` e o servidor recalcula tudo (CORR-007).
       chInput.value = item.carga_horaria;
-      if (credInput) credInput.value = Math.floor(item.carga_horaria / 20);
-      if (chSemInput) chSemInput.value = (item.carga_horaria / 20).toFixed(2);
+      if (credInput) credInput.value = Math.floor(item.carga_horaria / divisorAtual());
+      if (chSemInput) chSemInput.value = (item.carga_horaria / divisorAtual()).toFixed(2);
     }
   }
 

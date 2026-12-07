@@ -119,7 +119,7 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
         linhas_qs = AlocacaoTurmaDocente.objects.filter(
             alocacao_curricular__unidade_id=unidade_id,
             alocacao_curricular__semestre=_semestre_atual(),
-        ).select_related('docente').prefetch_related('docente__readaptacoes').order_by('pk')
+        ).select_related('docente', 'turma').prefetch_related('docente__readaptacoes').order_by('pk')
         componentes_qs = MatrixComponent.objects.select_related(
             'componente_curricular'
         ).prefetch_related(
@@ -154,15 +154,27 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
         page_obj = paginator.get_page(self.request.GET.get('page'))
 
         cargos_diretivos = _cargos_diretivos_vigentes()
+        # CAP com professor único por turma (Infantil, Anos Iniciais, Especial): as
+        # turmas da unidade no semestre, com o(a) regente de cada uma.
+        turmas_por_matriz = {
+            matriz.pk: services.turmas_cap_da_matriz(matriz, unidade_selecionada)
+            for matriz in page_obj.object_list
+            if matriz.turma_unica and unidade_selecionada is not None
+        }
         docentes_da_tela = {
             linha.docente_id
             for matriz in page_obj.object_list
             for componente in matriz.componentes_carregados
             for linha in componente.linhas_carregadas
+        } | {
+            turma.docente_regente_id
+            for turmas in turmas_por_matriz.values()
+            for turma in turmas
         }
         outras_unidades = _ids_de_outra_unidade(docentes_da_tela, unidade_id)
         matrizes_data = []
         for matriz in page_obj.object_list:
+            turma_unica = matriz.turma_unica
             for componente in matriz.componentes_carregados:
                 componente.pendente_alocacao = services.componente_pendente(
                     componente, componente.linhas_carregadas
@@ -170,10 +182,26 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
                 for linha in componente.linhas_carregadas:
                     linha.cargo_diretivo = cargos_diretivos.get(linha.docente_id, '')
                     linha.outra_unidade = linha.docente_id in outras_unidades
-            matrizes_data.append({
+                # A regência de turmas já criadas é editada no quadro de turmas, pelo(a)
+                # regente; o componente só aparece aqui enquanto não há turma.
+                componente.oculto_regencia = bool(
+                    turma_unica
+                    and componente.na_regencia
+                    and any(linha.turma_id for linha in componente.linhas_carregadas)
+                )
+            entrada = {
                 'matriz': matriz,
                 'componentes': matriz.componentes_carregados,
-            })
+                'rotulo_credito': matriz.rotulo_credito,
+                'turma_unica': turma_unica,
+            }
+            if turma_unica:
+                entrada['etapas'] = services.etapas_da_matriz(matriz)
+                entrada['turmas'] = [
+                    _linha_turma(turma, cargos_diretivos, outras_unidades)
+                    for turma in turmas_por_matriz.get(matriz.pk, [])
+                ]
+            matrizes_data.append(entrada)
 
         context['matrizes_data'] = matrizes_data
         context['alocacao_curricular_preenchida'] = total_componentes > 0 and componentes_sem_docente == 0
@@ -219,6 +247,38 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
         ))
 
         return context
+
+def _linha_turma(turma, cargos_diretivos, outras_unidades):
+    """Dados da turma CAP para o quadro de regentes (reaproveita o seletor de docente)."""
+    from types import SimpleNamespace
+
+    horas = sum(
+        (
+            linha.carga_horaria_contabilizada
+            for linha in turma.alocacoes_turma_docente.all()
+            if linha.componente_matriz.na_regencia
+        ),
+        0,
+    )
+    regente = turma.docente_regente
+    return SimpleNamespace(
+        turma=turma,
+        horas_regencia=horas,
+        # "comp" e "linha" no formato esperado por _slot_docente.html.
+        comp=SimpleNamespace(
+            id=turma.pk,
+            nome_disciplina=f'Regência — {turma.identificador}',
+            status='',
+        ),
+        linha=SimpleNamespace(
+            id=turma.pk,
+            docente=regente,
+            docente_id=turma.docente_regente_id,
+            cargo_diretivo=cargos_diretivos.get(turma.docente_regente_id, ''),
+            outra_unidade=turma.docente_regente_id in outras_unidades,
+        ),
+    )
+
 
 def _contexto_componente(request, pk):
     """Carrega o componente e valida perfil/unidade/janela.
@@ -351,6 +411,146 @@ class AlocarDocenteComponenteView(LoginRequiredMixin, PerfilRequiredMixin, View)
         response = HttpResponse()
         response['HX-Refresh'] = 'true'
         return response
+
+
+# ─────────────────────────────────────────────
+# CAP: turma com professor único (regente)
+# ─────────────────────────────────────────────
+
+def _unidade_do_usuario(request, unidades_qs):
+    """Unidade alvo: a do coordenador (se a matriz/turma a inclui) ou a escolhida pela DESUP."""
+    user = request.user
+    if user.perfil == 'COORDENADOR_UNIDADE':
+        if not user.unidade_id:
+            return None
+        return unidades_qs.filter(pk=user.unidade_id).first()
+    unidade_id = request.POST.get('unidade_id', '')
+    unidade = unidades_qs.filter(pk=unidade_id).first() if str(unidade_id).isdigit() else None
+    return unidade or unidades_qs.order_by('pk').first()
+
+
+def _checar_janela(request, unidade, alvo):
+    """Mesma regra de janela de `_contexto_componente`; devolve resposta de erro ou None."""
+    blocked = enforce_window_or_redirect(
+        request,
+        area_label='Alocação',
+        action_label='alocar docente',
+        target_label=alvo,
+        unidade=unidade,
+        fallback_url=request.META.get('HTTP_REFERER', '/alocacao-curricular/'),
+    )
+    if not blocked:
+        return None
+    if _eh_ajax(request):
+        return JsonResponse({'ok': False, 'reload': True}, status=403)
+    return blocked
+
+
+def _resposta_ok(request, msg, extra=None):
+    from django.http import HttpResponse
+
+    if _eh_ajax(request):
+        return JsonResponse({'ok': True, 'message': msg, **(extra or {})})
+    messages.success(request, msg)
+    response = HttpResponse()
+    response['HX-Refresh'] = 'true'
+    return response
+
+
+class CriarTurmaCapView(LoginRequiredMixin, PerfilRequiredMixin, View):
+    """Adiciona uma turma do CAP (um professor por turma) com os componentes da etapa."""
+    allowed_profiles = ['DESUP', 'COORDENADOR_UNIDADE']
+
+    def post(self, request, pk):
+        from django.http import HttpResponseForbidden
+        from apps.courses.models import CurriculumMatrix
+
+        matriz = get_object_or_404(CurriculumMatrix.objects.select_related('curso'), pk=pk)
+        unidade = _unidade_do_usuario(request, matriz.unidades.all())
+        if unidade is None:
+            return HttpResponseForbidden('Sem permissão para esta unidade.')
+        erro_janela = _checar_janela(request, unidade, f'turma — {matriz.nome}')
+        if erro_janela:
+            return erro_janela
+        try:
+            _turma, msg = services.criar_turma_cap(
+                matriz, unidade, request.POST.get('etapa', ''), usuario=request.user
+            )
+        except services.AlocacaoError as erro:
+            return _resposta_erro(request, erro)
+        return _resposta_ok(request, msg, {'reload': True})
+
+
+class DefinirRegenteTurmaView(LoginRequiredMixin, PerfilRequiredMixin, View):
+    """Define o(a) regente da turma. Resposta no mesmo formato de `AlocarDocenteComponenteView`.
+
+    POST: `docente_id` (id do professor | SEM_PROFESSOR); `linha_id` é ignorado
+    (o campo existe só porque o componente de seleção de docente o envia).
+    """
+    allowed_profiles = ['DESUP', 'COORDENADOR_UNIDADE']
+
+    def post(self, request, pk):
+        from django.http import HttpResponseForbidden
+        from apps.courses.models import ClassGroup
+
+        turma = get_object_or_404(ClassGroup.objects.select_related('unidade'), pk=pk, unidade__isnull=False)
+        user = request.user
+        if user.perfil == 'COORDENADOR_UNIDADE' and turma.unidade_id != user.unidade_id:
+            return HttpResponseForbidden('Sem permissão para modificar turmas de outra unidade.')
+        unidade = turma.unidade
+        erro_janela = _checar_janela(request, unidade, f'regência — {turma.identificador}')
+        if erro_janela:
+            return erro_janela
+        try:
+            msg, docente = services.definir_regente(
+                turma, request.POST.get('docente_id'), unidade, usuario=user
+            )
+        except services.AlocacaoError as erro:
+            return _resposta_erro(request, erro)
+
+        outra_unidade = bool(
+            docente and _ids_de_outra_unidade({docente.pk}, unidade.pk)
+        )
+        if outra_unidade:
+            from types import SimpleNamespace
+            _avisar_professor_de_outra_unidade(
+                request,
+                SimpleNamespace(nome_disciplina=f'a regência da turma {turma.identificador}'),
+                unidade,
+                docente,
+            )
+        return _resposta_ok(request, msg, {
+            'status': 'COMPLETO' if docente else 'SEM_PROFESSOR',
+            'reload': False,
+            'linha_id': turma.pk,
+            'docente_id': docente.pk if docente else None,
+            'docente_nome': docente.nome if docente else '',
+            'outra_unidade': outra_unidade,
+            'cargo_diretivo': (
+                _cargos_diretivos_vigentes([docente.pk]).get(docente.pk, '') if docente else ''
+            ),
+        })
+
+
+class RemoverTurmaCapView(LoginRequiredMixin, PerfilRequiredMixin, View):
+    allowed_profiles = ['DESUP', 'COORDENADOR_UNIDADE']
+
+    def post(self, request, pk):
+        from django.http import HttpResponseForbidden
+        from apps.courses.models import ClassGroup
+
+        turma = get_object_or_404(ClassGroup.objects.select_related('unidade'), pk=pk, unidade__isnull=False)
+        user = request.user
+        if user.perfil == 'COORDENADOR_UNIDADE' and turma.unidade_id != user.unidade_id:
+            return HttpResponseForbidden('Sem permissão para modificar turmas de outra unidade.')
+        erro_janela = _checar_janela(request, turma.unidade, f'turma — {turma.identificador}')
+        if erro_janela:
+            return erro_janela
+        try:
+            msg = services.remover_turma_cap(turma, turma.unidade)
+        except services.AlocacaoError as erro:
+            return _resposta_erro(request, erro)
+        return _resposta_ok(request, msg, {'reload': True})
 
 
 class QuantidadeTurmasComponenteView(LoginRequiredMixin, PerfilRequiredMixin, View):

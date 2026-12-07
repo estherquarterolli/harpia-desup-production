@@ -13,7 +13,8 @@ from .models import (
     calcular_carga_horaria_semanal,
 )
 from apps.core.models import Unidade
-from .periods import PERIODO_COMPONENTE_CHOICES, normalizar_periodo_matriz
+from . import niveis
+from .periods import PERIODO_COMPONENTE_CHOICES, normalizar_periodo_matriz, periodo_choices
 
 
 # ── Classe base de widget para campo de texto/select padrão ──────────────────
@@ -139,20 +140,26 @@ class MatrixComponentForm(forms.ModelForm):
             'observacoes': forms.HiddenInput(),
         }
 
-    def __init__(self, *args, catalogo_cache=None, **kwargs):
+    def __init__(self, *args, catalogo_cache=None, modalidade=None, **kwargs):
         super().__init__(*args, **kwargs)
+        # Modalidade do curso da matriz (None/SUPERIOR = comportamento original):
+        # define o divisor de créditos (÷20 semestral, ÷40 anual no CAP) e o rótulo
+        # da etapa (Período / Ano / Semestre).
+        self.regras = niveis.regras_de(modalidade)
+        self.divisor = self.regras.divisor
+        rotulo_etapa = self.regras.rotulo_etapa
         # Valores antigos como "1º Semestre" entram e reaparecem na tela como
         # "1º Período". Valores especiais não reconhecidos continuam preservados.
-        choices = list(PERIODO_COMPONENTE_CHOICES)
+        choices = list(periodo_choices(rotulo_etapa))
         valores = {valor for valor, _ in choices}
-        inicial_normalizado = normalizar_periodo_matriz(self.initial.get('periodo'))
+        inicial_normalizado = normalizar_periodo_matriz(self.initial.get('periodo'), rotulo_etapa)
         if inicial_normalizado:
             self.initial['periodo'] = inicial_normalizado
         atuais = [self.initial.get('periodo')]
         if self.is_bound:
             nome_campo = self.add_prefix('periodo')
             atual_post = self.data.get(nome_campo)
-            post_normalizado = normalizar_periodo_matriz(atual_post)
+            post_normalizado = normalizar_periodo_matriz(atual_post, rotulo_etapa)
             if post_normalizado and atual_post != post_normalizado:
                 self.data = self.data.copy()
                 self.data[nome_campo] = post_normalizado
@@ -212,7 +219,8 @@ class MatrixComponentForm(forms.ModelForm):
 
     def clean_periodo(self):
         periodo = self.cleaned_data.get('periodo')
-        return normalizar_periodo_matriz(periodo) or periodo
+        rotulo = getattr(self, 'regras', None) and self.regras.rotulo_etapa or 'Período'
+        return normalizar_periodo_matriz(periodo, rotulo) or periodo
 
     def _choices_disciplina_atual(self, catalogo_cache):
         choices = [('', '---------')]
@@ -269,8 +277,8 @@ class MatrixComponentForm(forms.ModelForm):
             cleaned_data['codigo'] = ''
             # Mesma regra de derivação de créditos/CH semanal do fluxo de catálogo
             # (MatrixComponent.save()), só que a partir da CH digitada na hora.
-            cleaned_data['creditos'] = ch // 20
-            cleaned_data['carga_horaria_semanal'] = calcular_carga_horaria_semanal(ch)
+            cleaned_data['creditos'] = ch // self.divisor
+            cleaned_data['carga_horaria_semanal'] = calcular_carga_horaria_semanal(ch, self.divisor)
             return cleaned_data
 
         # Fluxo original (disciplina do catálogo) — inalterado.
@@ -299,8 +307,8 @@ class MatrixComponentForm(forms.ModelForm):
                 )
             # Créditos e CH semanal derivam da CH total, mesma regra de
             # CurricularComponentForm.clean() e de MatrixComponent.save().
-            cleaned_data['creditos'] = ch // 20
-            cleaned_data['carga_horaria_semanal'] = calcular_carga_horaria_semanal(ch)
+            cleaned_data['creditos'] = ch // self.divisor
+            cleaned_data['carga_horaria_semanal'] = calcular_carga_horaria_semanal(ch, self.divisor)
         else:
             self.add_error(
                 'componente_curricular',

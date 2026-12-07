@@ -42,6 +42,8 @@ def motivo_exclusao_bloqueada(erro):
     for objeto in erro.protected_objects:
         if objeto._meta.label_lower == 'allocations.alocacaoturmadocente':
             motivos.add('alocações em componentes curriculares')
+        elif objeto._meta.label_lower == 'courses.classgroup':
+            motivos.add('turmas do CAP em que é regente')
         elif objeto._meta.label_lower == 'core.solicitacaoprofessorexterno':
             motivos.add(
                 'solicitações de cessão' if objeto.tipo == 'CESSAO'
@@ -59,12 +61,35 @@ MENSAGEM_CARGA_RAT_INCOMPLETA = (
 MENSAGEM_ID_RAT_OBRIGATORIO = 'O professor deve ter um ID funcional cadastrado para solicitar RAT.'
 
 
+def anotar_regencia_cap(professores):
+    """Marca, numa só consulta, quais professores regem turma do CAP no semestre.
+
+    `Professor.meta_horas_base_sala` consulta isso por professor; chamar esta função
+    antes de percorrer uma lista evita uma consulta por linha. Devolve a lista.
+    """
+    from apps.allocations.services import semestre_atual
+    from apps.courses.models import ClassGroup
+
+    professores = list(professores)
+    ids = [p.pk for p in professores if p.pk]
+    regentes = set(
+        ClassGroup.objects.filter(
+            docente_regente_id__in=ids,
+            ano_semestre=semestre_atual(),
+            matriz_curricular__is_vigente=True,
+        ).values_list('docente_regente_id', flat=True)
+    ) if ids else set()
+    for professor in professores:
+        professor._rege_turma_cap = professor.pk in regentes
+    return professores
+
+
 def obter_cargas_rat(professores):
     """Mesmo critério da listagem: meta de sala reduzida e horas do semestre.
 
     Pedidos de RAT não compõem nenhuma das somas de carga regular.
     """
-    professores = list(professores)
+    professores = anotar_regencia_cap(professores)
     ids = [professor.pk for professor in professores]
     alocadas = _bulk_ch_alocada(ids)
     justificadas = _bulk_ch_justificada(ids)
@@ -105,6 +130,7 @@ def _bulk_ch_alocada(professor_ids):
         "componente_matriz__compartilhado",
         "componente_matriz__carga_horaria",
         "componente_matriz__carga_horaria_semanal",
+        "componente_matriz__matriz__curso__modalidade",
         "componente_matriz_id",
         "id",
     )
@@ -122,10 +148,12 @@ def _bulk_ch_alocada(professor_ids):
         if chave in vistos[pid]:
             continue
         vistos[pid].add(chave)
+        from apps.courses import niveis
         from apps.courses.models import ch_semanal_componente
         ha_semanal = ch_semanal_componente(
             comp["componente_matriz__carga_horaria"],
             comp["componente_matriz__carga_horaria_semanal"],
+            niveis.divisor_semanal(comp["componente_matriz__matriz__curso__modalidade"]),
         )
         mapa[pid] = mapa.get(pid, 0) + ha_semanal
     return mapa

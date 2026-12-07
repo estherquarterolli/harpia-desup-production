@@ -2,22 +2,31 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import models
 
+from . import niveis
 
-def calcular_carga_horaria_semanal(carga_horaria):
-    """Calcula CH semanal em Decimal, sem resíduos de ponto flutuante."""
-    return (Decimal(str(carga_horaria)) / Decimal('20')).quantize(
+
+def calcular_carga_horaria_semanal(carga_horaria, divisor=niveis.SEMANAS_SEMESTRE):
+    """Calcula CH semanal em Decimal, sem resíduos de ponto flutuante.
+
+    `divisor` são as semanas letivas: 20 no ensino superior (semestral) e 40 no CAP
+    anual. O padrão mantém o comportamento anterior.
+    """
+    return (Decimal(str(carga_horaria)) / Decimal(str(divisor or niveis.SEMANAS_SEMESTRE))).quantize(
         Decimal('0.01'),
         rounding=ROUND_HALF_UP,
     )
 
-def ch_semanal_componente(carga_horaria, carga_horaria_semanal):
+def ch_semanal_componente(carga_horaria, carga_horaria_semanal, divisor=niveis.SEMANAS_SEMESTRE):
     """CH semanal (em horas inteiras) de um componente, a que conta nas somas.
 
     É o mesmo valor exibido na coluna HA/sem da matriz (arredondado para
     inteiro, meio para cima): 48 / 20 = 2,4 conta como 2h, não 2h24min.
-    Prevalece o valor semanal registrado na matriz; se vazio, carga_horaria / 20.
+    Prevalece o valor semanal registrado na matriz; se vazio, carga_horaria / divisor
+    (20 no superior, 40 no CAP anual).
     """
-    bruto = carga_horaria_semanal or (Decimal(str(carga_horaria or 0)) / Decimal('20'))
+    bruto = carga_horaria_semanal or (
+        Decimal(str(carga_horaria or 0)) / Decimal(str(divisor or niveis.SEMANAS_SEMESTRE))
+    )
     return float(Decimal(str(bruto)).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
 
@@ -27,12 +36,40 @@ class Course(models.Model):
     """
     nome = models.CharField(max_length=255, unique=True, verbose_name="Nome do Curso")
     sigla = models.CharField(max_length=20, unique=True, verbose_name="Sigla")
+    modalidade = models.CharField(
+        max_length=20,
+        choices=niveis.MODALIDADE_CHOICES,
+        default=niveis.SUPERIOR,
+        db_index=True,
+        verbose_name="Modalidade de ensino",
+        help_text=(
+            "Ensino Superior ou CAP (educação infantil, anos iniciais e finais, "
+            "técnico etc.). Define periodicidade (semestral/anual), nomenclatura e "
+            "as regras de alocação de professores."
+        ),
+    )
 
     class Meta:
         db_table = "harpiadb_cursos_curso"
         verbose_name = "Curso"
         verbose_name_plural = "Cursos"
         ordering = ['nome']
+
+    @property
+    def regras(self):
+        return niveis.regras_de(self.modalidade)
+
+    @property
+    def is_cap(self):
+        return self.regras.cap
+
+    @property
+    def divisor_semanal(self):
+        return self.regras.divisor
+
+    @property
+    def rotulo_credito(self):
+        return self.regras.rotulo_credito
 
     @property
     def ha_semanal(self):
@@ -185,6 +222,20 @@ class CurriculumMatrix(models.Model):
     def total_componentes(self):
         return self.componentes_da_matriz.count()
 
+    @property
+    def regras_modalidade(self):
+        """Regras da modalidade do curso (ensino superior quando não há curso)."""
+        return niveis.regras_de(self.curso.modalidade if self.curso_id else None)
+
+    @property
+    def rotulo_credito(self):
+        return self.regras_modalidade.rotulo_credito
+
+    @property
+    def turma_unica(self):
+        """CAP com um professor por turma (Infantil, Anos Iniciais, Especial)."""
+        return self.regras_modalidade.professor_unico_por_turma
+
 
 class MatrixComponent(models.Model):
     """
@@ -270,6 +321,40 @@ class MatrixComponent(models.Model):
         verbose_name="Status"
     )
     observacoes = models.TextField(blank=True, verbose_name="Observacoes")
+    area_conhecimento = models.CharField(
+        max_length=100,
+        blank=True,
+        default='',
+        verbose_name="Área de conhecimento",
+        help_text=(
+            "Área do conhecimento do componente (ex.: Linguagens, Matemática). Nos Anos "
+            "Finais do CAP, o professor alocado deve ser da área. Em branco = não se aplica."
+        ),
+    )
+    na_regencia = models.BooleanField(
+        default=True,
+        verbose_name="Entra no tempo de regência",
+        help_text=(
+            "CAP com professor único por turma: desmarque para componentes dados por "
+            "professor específico (ex.: Arte, Educação Física, Inglês), que não "
+            "entram no tempo de regência da turma."
+        ),
+    )
+
+    @property
+    def regras_modalidade(self):
+        """Regras da modalidade do curso da matriz (superior quando não há curso)."""
+        matriz = self.matriz if self.matriz_id else None
+        curso = matriz.curso if matriz is not None and matriz.curso_id else None
+        return niveis.regras_de(curso.modalidade if curso is not None else None)
+
+    @property
+    def divisor_semanal(self):
+        return self.regras_modalidade.divisor
+
+    @property
+    def rotulo_credito(self):
+        return self.regras_modalidade.rotulo_credito
 
     @property
     def nome_disciplina(self):
@@ -284,14 +369,19 @@ class MatrixComponent(models.Model):
 
     @property
     def ha_semanal(self):
-        """Hora-Aula semanal exata: carga horária semestral / 20 semanas."""
-        return (self.carga_horaria or 0) / 20.0
+        """Hora-Aula semanal exata: carga horária / semanas letivas (20 no semestral
+        do superior; 40 no CAP anual). No CAP é o "tempos por semana"."""
+        return (self.carga_horaria or 0) / float(self.divisor_semanal)
 
     @property
     def ch_semanal(self):
         """CH semanal em horas inteiras, igual à coluna HA/sem da matriz; é a
         que entra na soma de carga horária dos professores."""
-        return ch_semanal_componente(self.carga_horaria, self.carga_horaria_semanal)
+        # O divisor só é necessário quando o valor semanal não foi gravado; calculá-lo
+        # sempre abriria 1–2 consultas (matriz/curso) por componente nas somas de carga.
+        if self.carga_horaria_semanal:
+            return ch_semanal_componente(self.carga_horaria, self.carga_horaria_semanal)
+        return ch_semanal_componente(self.carga_horaria, None, self.divisor_semanal)
 
     @property
     def hr_semanal(self):
@@ -344,7 +434,8 @@ class MatrixComponent(models.Model):
         """
         from .periods import normalizar_periodo_matriz
 
-        self.periodo = normalizar_periodo_matriz(self.periodo) or self.periodo
+        regras = self.regras_modalidade
+        self.periodo = normalizar_periodo_matriz(self.periodo, regras.rotulo_etapa) or self.periodo
         cc = self.componente_curricular
         if cc is not None:
             if not self.codigo and cc.codigo:
@@ -357,9 +448,9 @@ class MatrixComponent(models.Model):
         # Só preenche os calculados quando NÃO informados (respeita o que a DESUP digitou).
         if self.carga_horaria is not None:
             if self.creditos is None:
-                self.creditos = self.carga_horaria // 20
+                self.creditos = self.carga_horaria // regras.divisor
             if self.carga_horaria_semanal is None:
-                self.carga_horaria_semanal = round(self.carga_horaria / 20, 2)
+                self.carga_horaria_semanal = round(self.carga_horaria / regras.divisor, 2)
         return cc
 
     def save(self, *args, **kwargs):
@@ -398,9 +489,35 @@ class ClassGroup(models.Model):
         help_text="Ex: 2024.1, 2024.2"
     )
     identificador = models.CharField(
-        max_length=50, 
+        max_length=50,
         verbose_name="Identificador da Turma",
         help_text="Ex: T01, A"
+    )
+    # --- CAP com professor único por turma (Educação Infantil, Anos Iniciais e
+    # Educação Especial): a turma pertence a uma unidade, a uma etapa (1º ano...)
+    # e tem um(a) professor(a) regente, que ocupa 24h semanais (carga completa).
+    unidade = models.ForeignKey(
+        'core.Unidade',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='turmas_cap',
+        verbose_name="Unidade",
+    )
+    etapa = models.CharField(
+        max_length=50,
+        blank=True,
+        default='',
+        verbose_name="Etapa",
+        help_text="Etapa da matriz da turma, ex.: 1º Ano.",
+    )
+    docente_regente = models.ForeignKey(
+        'professors.Professor',
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='turmas_regidas',
+        verbose_name="Professor(a) regente",
     )
 
     class Meta:

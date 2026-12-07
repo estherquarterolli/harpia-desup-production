@@ -203,7 +203,9 @@ def _professores_pendentes_com_ch(unidade_id, q: str = ""):
         from apps.core.busca import filtrar_contem
         professores = filtrar_contem(professores, q, ['rh_nome', 'desup_nome'])
 
-    professores = list(professores)
+    from apps.professors.services import anotar_regencia_cap
+
+    professores = anotar_regencia_cap(professores)
     ch_map = _bulk_ch_alocada([p.pk for p in professores])
 
     from apps.professors.services import _bulk_ch_justificada
@@ -240,6 +242,7 @@ def _bulk_ch_alocada(professor_ids):
         "componente_matriz__compartilhado",
         "componente_matriz__carga_horaria",
         "componente_matriz__carga_horaria_semanal",
+        "componente_matriz__matriz__curso__modalidade",
         "componente_matriz_id",
         "id",
     )
@@ -257,10 +260,12 @@ def _bulk_ch_alocada(professor_ids):
         if chave in vistos[pid]:
             continue
         vistos[pid].add(chave)
+        from apps.courses import niveis
         from apps.courses.models import ch_semanal_componente
         ha_semanal = ch_semanal_componente(
             comp["componente_matriz__carga_horaria"],
             comp["componente_matriz__carga_horaria_semanal"],
+            niveis.divisor_semanal(comp["componente_matriz__matriz__curso__modalidade"]),
         )
         mapa[pid] = mapa.get(pid, 0) + ha_semanal
     return mapa

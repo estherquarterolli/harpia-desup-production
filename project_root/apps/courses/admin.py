@@ -4,7 +4,8 @@ from apps.accounts.admin import HarpiaModelAdmin, admin_site
 from .models import Course, CurricularComponent, CurriculumMatrix, MatrixComponent, ClassGroup, CourseUnit
 
 class CourseAdmin(HarpiaModelAdmin):
-    list_display = ('nome', 'sigla')
+    list_display = ('nome', 'sigla', 'modalidade')
+    list_filter = ('modalidade',)
     search_fields = ('nome', 'sigla')
 
 class CourseUnitAdmin(HarpiaModelAdmin):
@@ -33,6 +34,8 @@ class MatrixComponentInline(TabularInline):
         'curso_compartilhado',
         'carga_horaria_semanal',
         'distribuicao_semanal',
+        'area_conhecimento',
+        'na_regencia',
         'status',
     )
 
@@ -51,10 +54,12 @@ class MatrixComponentAdmin(HarpiaModelAdmin):
         'carga_horaria',
         'creditos',
         'quantidade_turmas',
+        'area_conhecimento',
+        'na_regencia',
         'compartilhado',
         'status',
     )
-    list_filter = ('status', 'compartilhado', 'matriz__curso')
+    list_filter = ('status', 'compartilhado', 'na_regencia', 'matriz__curso')
     search_fields = (
         'componente_curricular__nome',
         'codigo',
@@ -65,8 +70,9 @@ class MatrixComponentAdmin(HarpiaModelAdmin):
     filter_horizontal = ('pre_requisitos',)
 
 class ClassGroupAdmin(HarpiaModelAdmin):
-    list_display = ('identificador', 'matriz_curricular', 'matriz_componente', 'ano_semestre')
-    list_filter = ('ano_semestre',)
+    list_display = ('identificador', 'matriz_curricular', 'unidade', 'etapa', 'docente_regente', 'ano_semestre')
+    list_filter = ('ano_semestre', 'unidade')
+    raw_id_fields = ('docente_regente',)
 
 admin_site.register(Course, CourseAdmin)
 admin_site.register(CourseUnit, CourseUnitAdmin)

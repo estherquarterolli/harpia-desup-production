@@ -1,5 +1,6 @@
 {# Uma linha de docente (ou carência) de um componente. #}
 {# Contexto: comp, linha (AlocacaoTurmaDocente ou None), extra (linha adicional), nova (modelo para o botão "+"). #}
+{# CAP: trava_estrutura esconde "remover linha"; slot_regente (regente da turma) esconde "Não oferecido". #}
 <div class="ac-slot flex items-start gap-1.5">
   <div class="ac-docente relative flex-1 min-w-0"
        data-linha-id="{% if nova %}novo{% elif linha %}{{ linha.id }}{% endif %}"
@@ -32,6 +33,7 @@
         <i class="ph ph-trash text-base" aria-hidden="true"></i>
       </button>
       {% endif %}
+      {% if linha.turma_id %}<span class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 flex-shrink-0" title="Turma">{{ linha.turma.identificador }}</span>{% endif %}
       <i class="ph ph-caret-down text-xs text-slate-400 flex-shrink-0 ac-caret transition-transform" aria-hidden="true"></i>
     </div>
 
@@ -44,7 +46,7 @@
              data-value="SEM_PROFESSOR">
           <i class="ph ph-chalkboard-teacher text-base" aria-hidden="true"></i> Sem professor (carência)
         </div>
-        {% if not extra and not nova %}
+        {% if not extra and not nova and not slot_regente %}
         <div class="ac-option ac-option-nao-oferecida px-3 py-2 text-sm cursor-pointer hover:bg-slate-50 flex items-center gap-2 text-slate-400 transition-colors"
              data-value="NAO_OFERECIDA">
           <i class="ph ph-prohibit text-base" aria-hidden="true"></i> Não oferecido
@@ -60,10 +62,10 @@
       </div>
     </div>
   </div>
-  {% if extra or nova %}
+  {% if extra or nova %}{% if not trava_estrutura %}
   <button type="button" class="ac-remove mt-1 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors"
           title="Remover esta linha" aria-label="Remover esta linha de docente">
     <i class="ph ph-x text-base" aria-hidden="true"></i>
   </button>
-  {% endif %}
+  {% endif %}{% endif %}
 </div>

@@ -39,6 +39,18 @@
                 <label for="id_status" class="text-sm font-semibold text-slate-700">Unidade Ativa</label>
             </div>
 
+            <div class="flex items-start gap-3 py-2">
+                <input type="checkbox" name="oferece_cap" id="id_oferece_cap" {% if form.oferece_cap.value %}checked{% endif %}
+                    class="w-4 h-4 mt-0.5 text-[#025c9f] border-slate-300 rounded focus:ring-[#025c9f]">
+                <label for="id_oferece_cap" class="text-sm font-semibold text-slate-700">
+                    Oferece CAP (Educação Infantil, Ensino Fundamental, Médio, Técnico)
+                    <span class="block text-xs font-normal text-slate-500 mt-0.5">
+                        Libera, nos cursos desta unidade, as modalidades do CAP (periodicidade anual, tempos por semana
+                        e regras de alocação por turma). Sem esta marcação, a unidade trabalha só com ensino superior.
+                    </span>
+                </label>
+            </div>
+
             <div class="pt-4 flex gap-3">
                 <button type="submit" class="flex-grow bg-[#025c9f] hover:bg-[#153e70] text-white font-bold py-3 rounded-lg text-sm transition-all shadow-md">
                     SALVAR UNIDADE

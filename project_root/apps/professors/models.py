@@ -362,9 +362,38 @@ class Professor(models.Model):
         carga_rat_externo = self.carga_rat_ingresso_externo_vigente
         if carga_rat_externo is not None:
             return float(carga_rat_externo)
+        if self.rege_turma_cap:
+            # CAP (Educação Infantil / Anos Iniciais / Especial): quem rege uma turma
+            # completa a carga em sala com 24h semanais (de 40h totais), e não a metade.
+            from apps.courses.niveis import carga_regencia_horas
+
+            return float(carga_regencia_horas(self.carga_total_efetiva or 40))
         if self.carga_diferenciada and self.carga_horaria_personalizada:
             return self.carga_horaria_personalizada // 2
         return self.tipo_contrato.max_class_hours if self.tipo_contrato else 0
+
+    @property
+    def rege_turma_cap(self) -> bool:
+        """É regente de turma do CAP (professor único por turma) no semestre atual.
+
+        Listagens em lote devem chamar `professors.services.anotar_regencia_cap`
+        antes do laço: sem isso cada professor faz uma consulta própria (e o
+        resultado fica guardado na instância).
+        """
+        guardado = self.__dict__.get('_rege_turma_cap')
+        if guardado is None:
+            guardado = False
+            if self.pk:
+                from apps.allocations.services import semestre_atual
+                from apps.courses.models import ClassGroup
+
+                guardado = ClassGroup.objects.filter(
+                    docente_regente_id=self.pk,
+                    ano_semestre=semestre_atual(),
+                    matriz_curricular__is_vigente=True,
+                ).exists()
+            self._rege_turma_cap = guardado
+        return guardado
 
     @property
     def carga_rat_ingresso_externo_vigente(self):

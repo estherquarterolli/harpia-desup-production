@@ -42,7 +42,12 @@
               {{ curso.sigla|slice:":3" }}
             </span>
           </td>
-          <td class="px-6 py-4 font-semibold text-slate-800">{{ curso.nome }}</td>
+          <td class="px-6 py-4 font-semibold text-slate-800">
+            {{ curso.nome }}
+            {% if curso.curso.modalidade != "SUPERIOR" %}
+              <span class="ml-2 inline-block px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-bold uppercase">{{ curso.curso.get_modalidade_display }}</span>
+            {% endif %}
+          </td>
           <td class="px-6 py-4 text-right flex justify-end gap-2">
             <a href="{% url 'core:curso_update' unidade_pk=unidade.pk pk=curso.pk %}"
                class="p-2 text-slate-400 hover:text-[#025c9f] hover:bg-blue-50 rounded-lg transition-colors" title="Editar">

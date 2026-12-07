@@ -123,7 +123,9 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
         ).distinct()
     if vinculo in dict(Professor.VinculoEmpregaticioChoices.choices):
         professores_escopo = professores_escopo.filter(filtro_vinculo_empregaticio(vinculo))
-    professores = list(
+    from apps.professors.services import anotar_regencia_cap
+
+    professores = anotar_regencia_cap(
         professores_escopo.select_related("tipo_contrato").prefetch_related("unidades", "ocupacoes_diretivas", "readaptacoes", "excecoes_carga")
     )
     professores_escopo_ids = {professor.pk for professor in professores}

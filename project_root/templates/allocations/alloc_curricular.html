@@ -101,6 +101,76 @@
       </h3>
     </div>
     
+    {% if item.turma_unica %}
+    {# CAP com professor único: uma turma por etapa, com um(a) regente que assume toda a regência. #}
+    <div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden overflow-x-auto mb-4">
+      <div class="px-4 py-3 bg-slate-50 border-b border-slate-100">
+        <p class="text-sm font-black text-[#025c9f] uppercase tracking-wide">Turmas e regentes</p>
+        <p class="text-xs text-slate-500 mt-0.5">
+          Cada turma tem um(a) professor(a) regente, que assume os componentes da regência e completa a carga em sala
+          (24h). Componentes de professor específico (Arte, Educação Física, Inglês) são alocados na tabela abaixo.
+        </p>
+      </div>
+      <table class="w-full text-left border-collapse whitespace-nowrap min-w-max stack-table">
+        <thead class="bg-[#025c9f] text-white">
+          <tr>
+            <th class="px-4 py-3 text-[10px] font-bold uppercase tracking-wider">Etapa / Turma</th>
+            <th class="px-4 py-3 text-[10px] font-bold uppercase tracking-wider min-w-[300px]">Professor(a) regente</th>
+            <th class="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-center w-32">{{ item.rotulo_credito }} (regência)</th>
+            <th class="px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-center w-24">Ações</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for t in item.turmas %}
+          <tr class="hover:bg-slate-50 transition-colors" id="row-turma-{{ t.turma.id }}" data-qtd="1">
+            <td class="px-4 py-3 font-bold text-slate-800" data-label="Turma">
+              <span class="block text-[10px] font-bold uppercase text-slate-400">{{ t.turma.etapa }}</span>
+              {{ t.turma.identificador }}
+            </td>
+            <td class="px-4 py-2" data-label="Regente">
+              <div class="ac-slots space-y-1.5"
+                   data-comp-id="{{ t.turma.id }}"
+                   data-comp-nome="{{ t.comp.nome_disciplina }}"
+                   data-alocar-url="{% url 'definir_regente_turma' pk=t.turma.id %}">
+                {% include 'allocations/partials/_slot_docente.html' with comp=t.comp linha=t.linha extra=False trava_estrutura=True slot_regente=True %}
+              </div>
+            </td>
+            <td class="px-4 py-3 text-center font-semibold text-slate-700" data-label="Regência">{{ t.horas_regencia|floatformat:"-2" }}</td>
+            <td class="px-4 py-3 text-center" data-label="Ações">
+              {% if user.perfil == 'DESUP' or user.perfil == 'COORDENADOR_UNIDADE' %}
+              <button type="button" class="ac-turma-acao text-slate-400 hover:text-red-600 transition-colors"
+                      data-url="{% url 'remover_turma_cap' pk=t.turma.id %}"
+                      data-confirmar="Remover a turma {{ t.turma.identificador }} e suas alocações?"
+                      title="Remover turma" aria-label="Remover turma {{ t.turma.identificador }}">
+                <i class="ph ph-trash text-lg" aria-hidden="true"></i>
+              </button>
+              {% endif %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="4" class="px-6 py-8 text-center text-sm text-slate-400">
+              Nenhuma turma criada neste semestre. Adicione uma turma por etapa abaixo.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if user.perfil == 'DESUP' or user.perfil == 'COORDENADOR_UNIDADE' %}
+      <div class="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
+        <span class="text-xs font-bold text-slate-500 uppercase">Adicionar turma:</span>
+        {% for etapa in item.etapas %}
+        <button type="button" class="ac-turma-acao inline-flex items-center gap-1 rounded border border-dashed border-slate-300 px-2.5 py-1 text-xs font-bold text-[#025c9f] hover:border-[#025c9f] hover:bg-blue-50 transition-colors"
+                data-url="{% url 'criar_turma_cap' pk=item.matriz.id %}" data-etapa="{{ etapa }}"
+                {% if window_fechada and user.perfil != 'DESUP' %}data-window-lock="true"{% endif %}>
+          <i class="ph ph-plus-circle text-sm" aria-hidden="true"></i> {{ etapa }}
+        </button>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
     <div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden overflow-x-auto">
       <table class="w-full text-left border-collapse whitespace-nowrap min-w-max stack-table">
         <thead class="bg-[#025c9f] text-white">
@@ -110,13 +180,14 @@
             <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider min-w-[200px]">Nome Disciplina</th>
             <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider min-w-[300px]">Docente</th>
             <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider text-center min-w-[170px]">Turmas</th>
-            <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider text-center w-20">Crédito</th>
+            <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider text-center w-20">{{ item.rotulo_credito|default:"Crédito" }}</th>
             <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider text-center w-16">HA/sem</th>
             <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider text-center w-16">HR/sem</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
           {% for comp in item.componentes %}
+          {% if not comp.oculto_regencia %}
           <tr class="hover:bg-slate-50 transition-colors" id="row-comp-{{ comp.id }}" data-qtd="{{ comp.quantidade_turmas }}">
             <td class="px-4 py-3 text-center font-bold text-slate-700" data-label="Período">{{ comp.periodo|default:"-" }}</td>
             <td class="px-4 py-3 font-mono text-xs text-slate-500" data-label="Código">{{ comp.codigo|default:"-" }}</td>
@@ -129,12 +200,12 @@
                    data-comp-nome="{{ comp.nome_disciplina }}"
                    data-alocar-url="{% url 'alocar_docente_componente' pk=comp.id %}">
                 {% for linha in comp.linhas_carregadas %}
-                  {% include 'allocations/partials/_slot_docente.html' with extra=forloop.counter0 %}
+                  {% include 'allocations/partials/_slot_docente.html' with extra=forloop.counter0 trava_estrutura=item.turma_unica %}
                 {% empty %}
                   {% include 'allocations/partials/_slot_docente.html' with linha=None extra=False %}
                 {% endfor %}
               </div>
-              {% if user.perfil == 'DESUP' or user.perfil == 'COORDENADOR_UNIDADE' %}
+              {% if user.perfil == 'DESUP' or user.perfil == 'COORDENADOR_UNIDADE' %}{% if not item.turma_unica %}
               <button type="button"
                       class="ac-add mt-1.5 inline-flex items-center gap-1 rounded border border-dashed border-slate-300 px-2.5 py-1 text-xs font-bold text-[#025c9f] hover:border-[#025c9f] hover:bg-blue-50 transition-colors"
                       title="Adicionar outro docente ou carência"
@@ -143,7 +214,7 @@
                 <i class="ph ph-plus-circle text-sm" aria-hidden="true"></i>
                 <span class="sr-only sm:not-sr-only">Adicionar</span>
               </button>
-              {% endif %}
+              {% endif %}{% endif %}
             </td>
             <td class="px-4 py-2 text-center" data-label="Turmas">
               <div class="ac-turmas inline-block text-left"
@@ -159,10 +230,11 @@
                 <p class="ac-turmas-erro hidden mt-1 text-xs font-semibold text-red-600" role="alert"></p>
               </div>
             </td>
-            <td class="px-4 py-3 text-center text-slate-600" data-label="Crédito">{{ comp.creditos }}</td>
+            <td class="px-4 py-3 text-center text-slate-600" data-label="{{ item.rotulo_credito|default:'Crédito' }}">{{ comp.creditos }}</td>
             <td class="px-4 py-3 text-center font-semibold text-slate-700" data-label="HA/sem">{{ comp.ha_semanal|floatformat:0 }}h</td>
             <td class="px-4 py-3 text-center font-semibold text-slate-700" data-label="HR/sem">{{ comp.hr_semanal|floatformat:1 }}h</td>
           </tr>
+          {% endif %}
           {% empty %}
           <tr>
             <td colspan="8" class="px-6 py-12 text-center text-slate-400 bg-white">
@@ -980,4 +1052,59 @@
     to { transform: rotate(360deg); }
   }
 </style>
+<script>
+(function () {
+  'use strict';
+  // Criar / remover turma do CAP (um professor por turma).
+  function csrf() {
+    const el = document.querySelector('[name=csrfmiddlewaretoken]');
+    if (el) return el.value;
+    const t = document.cookie.split(';').map(c => c.trim()).find(c => c.startsWith('csrftoken='));
+    return t ? t.substring('csrftoken='.length) : '';
+  }
+  const UNIDADE = '{{ unidade_selecionada_id|default:"" }}';
+  document.querySelectorAll('.ac-turma-acao').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      if (btn.dataset.windowLock === 'true') { window.location.reload(); return; }
+      if (btn.dataset.confirmar && !window.confirm(btn.dataset.confirmar)) return;
+      const params = new URLSearchParams();
+      if (btn.dataset.etapa) params.set('etapa', btn.dataset.etapa);
+      if (UNIDADE) params.set('unidade_id', UNIDADE);
+      btn.disabled = true;
+      try {
+        const resp = await fetch(btn.dataset.url, {
+          method: 'POST',
+          headers: {
+            'X-CSRFToken': csrf(),
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json',
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: params.toString(),
+        });
+        if (resp.status === 403 || resp.redirected) { window.location.reload(); return; }
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.message || 'erro');
+        if (data.message) { try { sessionStorage.setItem('acTurmaMsg', data.message); } catch (e) {} }
+        window.location.reload();
+      } catch (err) {
+        btn.disabled = false;
+        window.alert(err.message && err.message !== 'erro' ? err.message : 'Não foi possível concluir a operação.');
+      }
+    });
+  });
+  try {
+    const msg = sessionStorage.getItem('acTurmaMsg');
+    if (msg) {
+      sessionStorage.removeItem('acTurmaMsg');
+      const el = document.getElementById('allocToast');
+      if (el) {
+        el.textContent = msg;
+        el.classList.remove('hidden'); el.classList.add('flex');
+        setTimeout(function () { el.classList.add('hidden'); el.classList.remove('flex'); }, 6000);
+      }
+    }
+  } catch (e) {}
+})();
+</script>
 {% endblock %}
