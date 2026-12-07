@@ -146,10 +146,23 @@
       {% if solicitacao.professor_id %}
       <a href="{% url 'professors:professor_update' solicitacao.professor_id %}" class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#025c9f] px-4 text-sm font-black text-[#025c9f] hover:bg-blue-50"><i class="ph ph-pencil-simple" aria-hidden="true"></i>Abrir cadastro do professor para ajustar as unidades</a>
       {% elif solicitacao.tipo == 'CADASTRO' %}
+      {% if solicitacao.professor_existente %}
+      <p class="rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800">
+        Professor encontrado no sistema: <strong>{{ solicitacao.professor_existente.rh_nome }}</strong>
+        (ID: {{ solicitacao.professor_existente.id_funcional }}).
+      </p>
+      {% else %}
       <a href="{% url 'professors:professor_create' %}?solicitacao={{ solicitacao.pk }}" class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#025c9f] px-4 text-sm font-black text-[#025c9f] hover:bg-blue-50"><i class="ph ph-plus-circle" aria-hidden="true"></i>Cadastrar o professor</a>
+      {% endif %}
       {% endif %}
       <form method="post" action="{% url 'core:solicitacao_professor_decidir' solicitacao.pk %}" class="space-y-3 border-t border-slate-100 pt-3">
         {% csrf_token %}
+        {% if solicitacao.professor_existente and solicitacao.tipo == 'CADASTRO' and not solicitacao.professor_id %}
+        <label for="usar-professor-existente-{{ solicitacao.pk }}" class="flex cursor-pointer items-start gap-3 rounded-xl border border-blue-100 bg-blue-50/60 p-3 text-sm text-slate-700">
+          <input id="usar-professor-existente-{{ solicitacao.pk }}" type="checkbox" name="usar_professor_existente" value="on" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#025c9f] focus:ring-[#025c9f]">
+          <span>O professor já está cadastrado. Aprovar e vinculá-lo à unidade solicitante.</span>
+        </label>
+        {% endif %}
         <div>
           <label for="decisao-{{ solicitacao.pk }}" class="text-xs font-black uppercase text-slate-500">Decisão</label>
           <select id="decisao-{{ solicitacao.pk }}" name="decisao" class="mt-1 min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"><option value="APROVADA">Aprovar</option><option value="RECUSADA">Recusar</option></select>

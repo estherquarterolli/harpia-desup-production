@@ -1470,6 +1470,22 @@ class SolicitacaoProfessorExternoDesupView(DesupPrioridade1Mixin, TemplateView):
             qs_externa = qs_externa.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
             qs_rat = qs_rat.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
 
+        solicitacoes_externas = list(qs_externa)
+        ids_funcionais_cadastro = {
+            s.professor_id_funcional
+            for s in solicitacoes_externas
+            if (
+                s.status == SolicitacaoProfessorExterno.StatusChoices.PENDENTE
+                and s.tipo == SolicitacaoProfessorExterno.TipoChoices.CADASTRO
+                and not s.professor_id
+                and s.professor_id_funcional
+            )
+        }
+        professores_existentes = {
+            professor.id_funcional: professor
+            for professor in Professor.objects.filter(id_funcional__in=ids_funcionais_cadastro)
+        }
+
         itens = [
             {
                 'categoria': 'EXTERNA',
@@ -1479,6 +1495,14 @@ class SolicitacaoProfessorExternoDesupView(DesupPrioridade1Mixin, TemplateView):
                 'nome_professor': s.nome_professor,
                 'professor_id': s.professor_id,
                 'professor_id_funcional': s.professor.id_funcional if s.professor_id else s.professor_id_funcional,
+                'professor_existente': (
+                    professores_existentes.get(s.professor_id_funcional)
+                    if (
+                        s.status == SolicitacaoProfessorExterno.StatusChoices.PENDENTE
+                        and s.tipo == SolicitacaoProfessorExterno.TipoChoices.CADASTRO
+                        and not s.professor_id
+                    ) else None
+                ),
                 'tipo': s.tipo,
                 'tipo_display': s.get_tipo_display(),
                 'unidade_origem': s.unidade_origem,
@@ -1580,6 +1604,7 @@ class SolicitacaoProfessorExternoDecidirView(DesupPrioridade1Mixin, View):
             and form.cleaned_data['decisao'] == Status.APROVADA
             and pendente.tipo == SolicitacaoProfessorExterno.TipoChoices.CADASTRO
             and not pendente.professor_id
+            and not form.cleaned_data['usar_professor_existente']
         ):
             # A aprovação de um cadastro só se conclui ao salvar o professor: abre o
             # formulário já preenchido com os dados informados pela unidade.
@@ -1594,6 +1619,7 @@ class SolicitacaoProfessorExternoDecidirView(DesupPrioridade1Mixin, View):
                 solicitacao_id=pk,
                 decisao=form.cleaned_data['decisao'],
                 motivo=form.cleaned_data['motivo_decisao'],
+                usar_professor_existente=form.cleaned_data['usar_professor_existente'],
             )
         except ValidationError as exc:
             messages.error(request, ' '.join(exc.messages))
@@ -1601,8 +1627,12 @@ class SolicitacaoProfessorExternoDecidirView(DesupPrioridade1Mixin, View):
             messages.success(
                 request, f'Solicitação {solicitacao.get_status_display().lower()} com sucesso.',
             )
-            if solicitacao.status == Status.APROVADA and solicitacao.professor_id:
-                # Cessão aprovada: abre o cadastro do professor.
+            if (
+                solicitacao.status == Status.APROVADA
+                and solicitacao.professor_id
+                and solicitacao.tipo == SolicitacaoProfessorExterno.TipoChoices.CESSAO
+            ):
+                # Cessão aprovada: abre o cadastro existente para ajuste das unidades.
                 return redirect('professors:professor_update', pk=solicitacao.professor_id)
         return redirect('core:solicitacao_professor_list')
 

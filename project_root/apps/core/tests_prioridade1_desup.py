@@ -188,6 +188,9 @@ class Prioridade1DesupTests(TestCase):
         )
         self.client.force_login(self.desup)
 
+        pagina = self.client.get(reverse("core:solicitacao_professor_list"))
+        self.assertNotContains(pagina, 'name="usar_professor_existente"')
+
         resposta = self.client.post(
             reverse("core:cargo_diretivo_delete", args=[cargo.pk]),
         )
@@ -475,6 +478,81 @@ class Prioridade1DesupTests(TestCase):
         form = self.client.get(url_form)
         self.assertEqual(form.status_code, 200)
         self.assertEqual(form.context["form"].initial["rh_nome"], "Novo Docente")
+
+    @patch("apps.core.services.send_email_task.delay")
+    def test_aprovar_cadastro_com_professor_existente_vincula_sem_abrir_cadastro(self, email_delay):
+        solicitacao = SolicitacaoProfessorExterno.objects.create(
+            tipo=SolicitacaoProfessorExterno.TipoChoices.CADASTRO,
+            unidade_solicitante=self.destino,
+            professor_nome="Nome informado no pedido",
+            professor_id_funcional=self.professor.id_funcional,
+            professor_rh_matricula=self.professor.rh_matricula,
+            semestre=f"{self.hoje.year}.1",
+            justificativa="Professor já cadastrado.",
+            solicitado_por=self.coordenador,
+        )
+        self.client.force_login(self.desup)
+
+        pagina = self.client.get(reverse("core:solicitacao_professor_list"))
+        self.assertContains(pagina, 'name="usar_professor_existente"')
+        self.assertContains(pagina, self.professor.rh_nome)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            resposta = self.client.post(
+                reverse("core:solicitacao_professor_decidir", args=[solicitacao.pk]),
+                {
+                    "decisao": "APROVADA",
+                    "motivo_decisao": "",
+                    "usar_professor_existente": "on",
+                },
+            )
+
+        self.assertRedirects(
+            resposta, reverse("core:solicitacao_professor_list"), fetch_redirect_response=False
+        )
+        solicitacao.refresh_from_db()
+        self.assertEqual(solicitacao.status, SolicitacaoProfessorExterno.StatusChoices.APROVADA)
+        self.assertEqual(solicitacao.professor_id, self.professor.pk)
+        self.assertTrue(self.professor.unidades.filter(pk=self.destino.pk).exists())
+        self.assertTrue(Notificacao.objects.filter(unidade_destino=self.destino).exists())
+        self.assertTrue(
+            AuditoriaGlobal.objects.filter(
+                usuario=self.desup,
+                acao="SOLICITACAO_PROFESSOR_DECIDIDA",
+                detalhes__contains=str(self.professor.pk),
+            ).exists()
+        )
+        email_delay.assert_called_once()
+
+    def test_aprovar_com_checkbox_sem_professor_correspondente_mantem_pendente(self):
+        solicitacao = SolicitacaoProfessorExterno.objects.create(
+            tipo=SolicitacaoProfessorExterno.TipoChoices.CADASTRO,
+            unidade_solicitante=self.destino,
+            professor_nome="Professor não cadastrado",
+            professor_id_funcional="ID-INEXISTENTE",
+            semestre=f"{self.hoje.year}.1",
+            justificativa="Pedido de cadastro.",
+            solicitado_por=self.coordenador,
+        )
+        self.client.force_login(self.desup)
+
+        pagina = self.client.get(reverse("core:solicitacao_professor_list"))
+        self.assertNotContains(pagina, 'name="usar_professor_existente"')
+
+        resposta = self.client.post(
+            reverse("core:solicitacao_professor_decidir", args=[solicitacao.pk]),
+            {
+                "decisao": "APROVADA",
+                "motivo_decisao": "",
+                "usar_professor_existente": "on",
+            },
+            follow=True,
+        )
+
+        solicitacao.refresh_from_db()
+        self.assertEqual(solicitacao.status, SolicitacaoProfessorExterno.StatusChoices.PENDENTE)
+        self.assertIsNone(solicitacao.professor_id)
+        self.assertContains(resposta, "Não foi encontrado professor com esse ID funcional")
 
     @patch("apps.core.services.send_email_task.delay")
     def test_aprovacao_vincula_professor_notifica_e_audita(self, email_delay):
