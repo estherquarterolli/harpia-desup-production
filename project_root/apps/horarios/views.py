@@ -2,7 +2,7 @@ import json
 
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils import timezone
 from django.views import View
@@ -66,6 +66,29 @@ class ListaMatrizesView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
     unidade em versão "grade de horários" (andamento das grades semanais)."""
     template_name = 'horarios/lista.html'
     allowed_profiles = PERFIS
+    CHAVE_SESSAO = 'horarios_ultima_matriz'
+
+    def get(self, request, *args, **kwargs):
+        # O submenu abre direto a Visão geral do planejamento (última matriz usada,
+        # ou a primeira da unidade). `?todas=1` mostra a lista de matrizes.
+        if not request.GET.get('todas'):
+            user = request.user
+            if user.perfil == 'COORDENADOR_UNIDADE' and not user.is_superuser:
+                unidade_id = user.unidade_id
+            else:
+                unidade_id = request.GET.get('unidade_id', '')
+                unidade_id = int(unidade_id) if str(unidade_id).isdigit() else None
+            if unidade_id:
+                matrizes = CurriculumMatrix.objects.filter(
+                    unidades__id=unidade_id, is_vigente=True
+                ).order_by('curso__nome', 'turno', 'nome').distinct()
+                ultima = request.session.get(self.CHAVE_SESSAO)
+                matriz = (matrizes.filter(pk=ultima).first() if ultima else None) or matrizes.first()
+                if matriz is not None:
+                    return redirect(
+                        reverse('horarios:planejamento', args=[matriz.pk]) + f'?unidade_id={unidade_id}'
+                    )
+        return super().get(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -103,6 +126,7 @@ class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
 
             raise PermissionDenied('Sem permissão para planejar horários desta matriz.')
         dados = services.montar_dados(matriz, unidade)
+        request.session[ListaMatrizesView.CHAVE_SESSAO] = matriz.pk
         base = f'?unidade_id={unidade.pk}'
         urls = {
             'validar': reverse('horarios:validar', args=[matriz.pk]),
@@ -115,7 +139,7 @@ class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
             'xlsx_plano': reverse('horarios:xlsx_plano', args=[0]).replace('/0/', '/__ID__/'),
             'imprimir_plano': reverse('horarios:imprimir_plano', args=[0]).replace('/0/', '/__ID__/'),
             'alocacao': reverse('alloc_curricular') + f'?unidade_id={unidade.pk}&matriz_id={matriz.pk}',
-            'lista': reverse('horarios:lista') + f'?unidade_id={unidade.pk}',
+            'lista': reverse('horarios:lista') + f'?unidade_id={unidade.pk}&todas=1',
         }
         # Voltar "para a aba anterior": a alocação (lista ou matriz) quando veio de
         # lá; senão, a lista do Planejamento de horário.
@@ -128,13 +152,19 @@ class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
                 'rotulo': 'Voltar à Alocação Curricular',
             }
         else:
-            voltar = {'url': urls['lista'], 'rotulo': 'Voltar ao Planejamento de horário'}
+            voltar = {
+                'url': reverse('alloc_curricular') + f'?unidade_id={unidade.pk}',
+                'rotulo': 'Voltar à Alocação Curricular',
+            }
         context.update({
             'matriz': matriz,
             'unidade': unidade,
             'dados': dados,
             'urls': urls,
             'voltar': voltar,
+            'matrizes_unidade': CurriculumMatrix.objects.filter(
+                unidades=unidade, is_vigente=True
+            ).order_by('curso__nome', 'turno', 'nome').distinct(),
             'pode_editar': can_user_edit_within_window(request.user, unidade),
             'modo_inicial': request.GET.get('modo', 'geral'),
             'plano_inicial': request.GET.get('plano', ''),

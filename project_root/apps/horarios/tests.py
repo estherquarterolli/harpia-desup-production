@@ -312,6 +312,12 @@ class ListaPlanejamentoTests(BaseHorarios):
     def test_coordenador_ve_as_matrizes_da_unidade(self):
         self.client.force_login(self.coord)
         resp = self.client.get(reverse('horarios:lista'))
+        # O submenu abre direto a Visão geral da matriz.
+        self.assertRedirects(
+            resp, reverse('horarios:planejamento', args=[self.matriz.pk]) + f'?unidade_id={self.unidade.pk}',
+            fetch_redirect_response=False,
+        )
+        resp = self.client.get(reverse('horarios:lista'), {'todas': '1'})
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'Matriz Pedagogia')
         card = resp.context['grupos'][0]['cards'][0]
@@ -333,12 +339,12 @@ class ListaPlanejamentoTests(BaseHorarios):
         self.client.force_login(desup)
         resp = self.client.get(reverse('horarios:lista'))
         self.assertContains(resp, 'Escolha uma unidade')
-        resp = self.client.get(reverse('horarios:lista'), {'unidade_id': self.unidade.pk})
+        resp = self.client.get(reverse('horarios:lista'), {'unidade_id': self.unidade.pk, 'todas': '1'})
         self.assertContains(resp, 'Matriz Pedagogia')
 
     def test_menu_lateral_tem_o_submenu_de_alocacao(self):
         self.client.force_login(self.coord)
-        resp = self.client.get(reverse('horarios:lista'))
+        resp = self.client.get(reverse('horarios:lista'), {'todas': '1'})
         self.assertContains(resp, 'sb-group is-open')
         self.assertContains(resp, 'aria-expanded="true"')
         self.assertContains(resp, reverse('alloc_curricular'))
@@ -348,7 +354,7 @@ class ListaPlanejamentoTests(BaseHorarios):
         self.client.force_login(self.coord)
         url = reverse('horarios:planejamento', args=[self.matriz.pk])
         resp = self.client.get(url)
-        self.assertEqual(resp.context['voltar']['url'], reverse('horarios:lista') + f'?unidade_id={self.unidade.pk}')
+        self.assertEqual(resp.context['voltar']['url'], reverse('alloc_curricular') + f'?unidade_id={self.unidade.pk}')
         resp = self.client.get(url, {'de': 'alocacao_matriz'})
         self.assertIn(f'matriz_id={self.matriz.pk}', resp.context['voltar']['url'])
 
