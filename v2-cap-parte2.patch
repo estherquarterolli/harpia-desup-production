@@ -1,0 +1,1010 @@
+From 0bff791264c9575675e28fb02e5a28374d7936f3 Mon Sep 17 00:00:00 2001
+From: Esther Quarterolli
+ <115496105+estherquarterolli@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 11:16:54 -0300
+Subject: [PATCH] =?UTF-8?q?v2=20CAP:=20turma=20adicional=20s=C3=B3=20com?=
+ =?UTF-8?q?=20a=20DESUP,=20licen=C3=A7as=20nas=20justificativas=20e=20regr?=
+ =?UTF-8?q?a=20do=20RAT?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Turmas: só uma por ano/componente, inclusive no ensino superior; a partir da
+  segunda (+ Adicionar do componente) a unidade pede à DESUP com uma
+  observação; ao aprovar, a turma é aberta sem professor. Observação na tela.
+- Justificativas: Redução de CH e Licença voltam às telas de justificativa e ao
+  filtro; licença com tipo (médica, sindical ou outra; "outra" exige observação).
+- RAT: a DESUP só aprova com a carga regular completa (ou RAT de ingresso), e o
+  RAT aprovado só conta no limite da unidade enquanto a carga estiver completa.
+- Planejamento de horário abre sempre na Visão geral.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018GeofrZwcRjn7DYX6qZqQG
+---
+ project_root/apps/allocations/services.py     | 150 +++++++++++++++++-
+ .../apps/allocations/tests_abertura_turma.py  |  57 +++++++
+ project_root/apps/allocations/views.py        |  44 ++++-
+ .../0028_solicitacao_turma_componente.py      |  34 ++++
+ project_root/apps/core/models.py              |  33 +++-
+ project_root/apps/core/priority1.py           |  12 +-
+ project_root/apps/core/services.py            |  16 +-
+ project_root/apps/extra_curricular/admin.py   |   2 +-
+ project_root/apps/extra_curricular/forms.py   |  12 +-
+ .../migrations/0009_licenca_tipo.py           |  36 +++++
+ project_root/apps/extra_curricular/models.py  |  16 +-
+ .../apps/extra_curricular/services.py         |  10 +-
+ project_root/config/urls.py                   |   3 +-
+ .../allocations/alloc_curricular.html         |  34 +++-
+ .../partials/_accordion_licenca.html          |  32 +++-
+ .../partials/_accordion_licenca_lote.html     |  21 ++-
+ .../extra_curricular/pendencia_detail.html    |   6 +
+ .../extra_curricular/pendencia_list.html      |   2 +
+ .../extra_curricular/pendencia_lote.html      |   6 +
+ .../templates/horarios/planejamento.html      |   2 +-
+ 20 files changed, 484 insertions(+), 44 deletions(-)
+ create mode 100644 project_root/apps/core/migrations/0028_solicitacao_turma_componente.py
+ create mode 100644 project_root/apps/extra_curricular/migrations/0009_licenca_tipo.py
+
+diff --git a/project_root/apps/allocations/services.py b/project_root/apps/allocations/services.py
+index c0a00e7..41f935b 100644
+--- a/project_root/apps/allocations/services.py
++++ b/project_root/apps/allocations/services.py
+@@ -22,10 +22,12 @@ MAX_TURMAS = 20
+ class AlocacaoError(Exception):
+     """Erro de regra de negócio, com o status HTTP a devolver."""
+ 
+-    def __init__(self, message, status=400):
++    def __init__(self, message, status=400, requer_autorizacao=False):
+         super().__init__(message)
+         self.message = message
+         self.status = status
++        # True quando a operação depende de autorização da DESUP (turma adicional).
++        self.requer_autorizacao = requer_autorizacao
+ 
+ 
+ def professores_autorizados_unidade_qs(unidade_id):
+@@ -225,6 +227,14 @@ def definir_escolha(componente, unidade, valor, linha_id=None, usuario=None):
+             raise AlocacaoError('Professor não encontrado.', status=404)
+ 
+     if linha_id == NOVA_LINHA:
++        # Cada linha é uma turma do componente: a partir da segunda, só com a DESUP.
++        if eh_unidade(usuario) and linhas.count() >= limite_turmas_componente(componente, unidade):
++            raise AlocacaoError(
++                f'{nome} já tem {linhas.count()} turma(s). '
++                'Para abrir outra, peça autorização à DESUP.',
++                status=409,
++                requer_autorizacao=True,
++            )
+         linha = AlocacaoTurmaDocente(
+             alocacao_curricular=alocacao,
+             componente_matriz=componente,
+@@ -295,7 +305,7 @@ def remover_linha(componente, unidade, linha_id):
+ 
+ 
+ @transaction.atomic
+-def definir_quantidade_turmas(componente, unidade, quantidade):
++def definir_quantidade_turmas(componente, unidade, quantidade, usuario=None):
+     """Valida e grava a quantidade de turmas; devolve (mensagem, quantidade)."""
+     texto = str(quantidade or '').strip()
+     if not texto.isascii() or not texto.isdigit():
+@@ -303,6 +313,10 @@ def definir_quantidade_turmas(componente, unidade, quantidade):
+     numero = int(texto)
+     if not 1 <= numero <= MAX_TURMAS:
+         raise AlocacaoError(f'A quantidade de turmas deve estar entre 1 e {MAX_TURMAS}.', status=400)
++    if eh_unidade(usuario) and numero > limite_turmas_componente(componente, unidade):
++        raise AlocacaoError(
++            'Turma adicional só com autorização da DESUP.', status=409, requer_autorizacao=True,
++        )
+ 
+     componente.quantidade_turmas = numero
+     componente.save(update_fields=['quantidade_turmas'])
+@@ -633,13 +647,75 @@ def pedidos_turma_pendentes(matriz, unidade, semestre=None):
+     )
+ 
+ 
++def eh_unidade(usuario):
++    """Quem está agindo é a unidade (coordenador), e não a DESUP/superusuário."""
++    return (
++        usuario is not None
++        and not usuario.is_superuser
++        and getattr(usuario, 'perfil', '') != 'DESUP'
++    )
++
++
+ def abertura_exige_autorizacao(matriz, unidade, etapa, usuario):
+     """True quando a turma pedida seria a 2ª (ou mais) da etapa e quem pede é a unidade."""
+-    if usuario is not None and (usuario.is_superuser or getattr(usuario, 'perfil', '') == 'DESUP'):
++    if not eh_unidade(usuario):
+         return False
+     return turmas_por_etapa(matriz, unidade).get(etapa, 0) >= 1
+ 
+ 
++def limite_turmas_componente(componente, unidade, semestre=None):
++    """Quantas turmas a unidade pode ter no componente sem um novo pedido à DESUP.
++
++    Uma turma sempre; mais do que isso, só o que a DESUP aprovou (ou o que já
++    existia antes desta regra, para não travar alocações antigas).
++    """
++    from django.db.models import Max
++    from apps.core.models import SolicitacaoProfessorExterno as Solicitacao
++
++    semestre = semestre or semestre_atual()
++    aprovada = Solicitacao.objects.filter(
++        tipo=Solicitacao.TipoChoices.TURMA,
++        status=Solicitacao.StatusChoices.APROVADA,
++        componente=componente,
++        unidade_solicitante=unidade,
++        semestre=semestre,
++    ).aggregate(n=Max('quantidade_turmas'))['n'] or 0
++    alocacao = buscar_alocacao_curricular(componente, unidade)
++    existentes = _linhas(componente, alocacao).count() if alocacao is not None else 0
++    return max(1, aprovada, existentes)
++
++
++def turmas_aprovadas_por_componente(unidade, componente_ids, semestre=None):
++    """{componente_id: maior quantidade de turmas aprovada pela DESUP} no semestre."""
++    from django.db.models import Max
++    from apps.core.models import SolicitacaoProfessorExterno as Solicitacao
++
++    return dict(
++        Solicitacao.objects.filter(
++            tipo=Solicitacao.TipoChoices.TURMA,
++            status=Solicitacao.StatusChoices.APROVADA,
++            componente_id__in=list(componente_ids),
++            unidade_solicitante=unidade,
++            semestre=semestre or semestre_atual(),
++        ).values('componente_id').annotate(n=Max('quantidade_turmas')).values_list('componente_id', 'n')
++    )
++
++
++def componentes_com_pedido_pendente(unidade, componente_ids, semestre=None):
++    """Ids dos componentes com pedido de turma adicional aguardando a DESUP."""
++    from apps.core.models import SolicitacaoProfessorExterno as Solicitacao
++
++    return set(
++        Solicitacao.objects.filter(
++            tipo=Solicitacao.TipoChoices.TURMA,
++            status=Solicitacao.StatusChoices.PENDENTE,
++            componente_id__in=list(componente_ids),
++            unidade_solicitante=unidade,
++            semestre=semestre or semestre_atual(),
++        ).values_list('componente_id', flat=True)
++    )
++
++
+ def etapas_para_abertura(matriz, unidade, usuario):
+     """Botões "Adicionar turma": estado de cada etapa para a tela de alocação."""
+     contagem = turmas_por_etapa(matriz, unidade)
+@@ -700,9 +776,71 @@ def solicitar_abertura_turma(matriz, unidade, etapa, justificativa, usuario):
+     return solicitacao
+ 
+ 
++@transaction.atomic
++def solicitar_turma_componente(componente, unidade, justificativa, usuario):
++    """Pede à DESUP mais uma turma de um componente (ensino superior, anos finais…)."""
++    from django.urls import reverse
++    from apps.core.models import Notificacao, SolicitacaoProfessorExterno as Solicitacao
++
++    justificativa = (justificativa or '').strip()
++    if not justificativa:
++        raise AlocacaoError('Explique à DESUP por que a nova turma é necessária.', status=400)
++    if unidade is None or not componente.matriz.unidades.filter(pk=unidade.pk).exists():
++        raise AlocacaoError('A unidade não oferece esta matriz.', status=400)
++    semestre = semestre_atual()
++    if componente.pk in componentes_com_pedido_pendente(unidade, [componente.pk], semestre):
++        raise AlocacaoError(
++            f'Já existe um pedido de nova turma de {componente.nome_disciplina} aguardando a DESUP.',
++            status=400,
++        )
++    alocacao = buscar_alocacao_curricular(componente, unidade)
++    existentes = _linhas(componente, alocacao).count() if alocacao is not None else 0
++    pedida = max(existentes, 1) + 1
++    if pedida > MAX_TURMAS:
++        raise AlocacaoError(f'O limite é de {MAX_TURMAS} turmas por componente.', status=400)
++    solicitacao = Solicitacao.objects.create(
++        tipo=Solicitacao.TipoChoices.TURMA,
++        unidade_solicitante=unidade,
++        matriz=componente.matriz,
++        componente=componente,
++        etapa=str(componente.periodo or ''),
++        quantidade_turmas=pedida,
++        semestre=semestre,
++        justificativa=justificativa,
++        solicitado_por=usuario,
++    )
++    Notificacao.objects.create(
++        destinatario=None,
++        unidade_destino=None,
++        unidade_origem=unidade,
++        titulo=f'Pedido de nova turma - {unidade.sigla}',
++        mensagem=(
++            f'{unidade.sigla} pediu autorização para abrir a {pedida}ª turma de '
++            f'{componente.nome_disciplina} na matriz {componente.matriz.nome}.\n\n'
++            f'Justificativa: {justificativa}'
++        ),
++        url_acao=reverse('core:solicitacao_professor_list') + '?tipo=TURMA',
++    )
++    return solicitacao
++
++
+ def aprovar_abertura_turma(solicitacao, usuario):
+-    """Cria a turma autorizada pela DESUP (chamado dentro da decisão da solicitação)."""
++    """Abre a turma autorizada pela DESUP; devolve o texto do que foi aberto.
++
++    CAP (etapa): cria a turma com os componentes da etapa. Componente: acrescenta
++    as linhas (turmas) que faltam, sem professor, para a unidade alocar o docente.
++    """
++    unidade = solicitacao.unidade_solicitante
++    if solicitacao.componente_id:
++        componente = solicitacao.componente
++        alocacao = obter_alocacao_curricular(componente, unidade)
++        atual = _linhas(componente, alocacao).count()
++        alvo = max(solicitacao.quantidade_turmas or atual + 1, atual)
++        for _ in range(alvo - atual):
++            definir_escolha(componente, unidade, SEM_PROFESSOR, NOVA_LINHA)
++        definir_quantidade_turmas(componente, unidade, alvo)
++        return f'{componente.nome_disciplina}: {alvo} turma(s), a nova sem professor'
+     turma, _msg = criar_turma_cap(
+-        solicitacao.matriz, solicitacao.unidade_solicitante, solicitacao.etapa, usuario=usuario
++        solicitacao.matriz, unidade, solicitacao.etapa, usuario=usuario
+     )
+-    return turma
++    return turma.identificador
+diff --git a/project_root/apps/allocations/tests_abertura_turma.py b/project_root/apps/allocations/tests_abertura_turma.py
+index 4e919c0..73013a9 100644
+--- a/project_root/apps/allocations/tests_abertura_turma.py
++++ b/project_root/apps/allocations/tests_abertura_turma.py
+@@ -161,3 +161,60 @@ class DecisaoDaDesupTests(BaseAberturaTurma):
+         resp = self.client.get(reverse('core:solicitacao_professor_list'), {'tipo': 'TURMA'})
+         self.assertContains(resp, 'Nova turma: 1º Ano — MC-AI')
+         self.assertContains(resp, 'Abertura de turma adicional')
++
++
++class TurmaPorComponenteTests(TestCase):
++    """Ensino superior (e demais matrizes sem regente): 2ª turma do componente só com a DESUP."""
++
++    def setUp(self):
++        self.unidade = Unidade.objects.create(nome='Instituto Superior', sigla='ISU')
++        curso = Course.objects.create(nome='Pedagogia', sigla='PED', modalidade=niveis.SUPERIOR)
++        CourseUnit.objects.create(curso=curso, unidade=self.unidade)
++        self.matriz = CurriculumMatrix.objects.create(
++            curso=curso, nome='MC-PED', turno='N', is_vigente=True, is_rascunho=False,
++        )
++        self.matriz.unidades.add(self.unidade)
++        cc = CurricularComponent.objects.create(nome='Didática', carga_horaria_padrao=60)
++        self.comp = MatrixComponent.objects.create(
++            matriz=self.matriz, componente_curricular=cc, periodo='1', carga_horaria=60,
++        )
++        User = get_user_model()
++        self.coord = User.objects.create_user(
++            'coord@isu.local', 'senha-teste-123', perfil='COORDENADOR_UNIDADE', unidade=self.unidade,
++            dados_submetidos=True, forcar_troca_senha=False,
++        )
++        self.desup = User.objects.create_user(
++            'desup@isu.local', 'senha-teste-123', perfil='DESUP',
++            dados_submetidos=True, forcar_troca_senha=False,
++        )
++        services.definir_escolha(self.comp, self.unidade, services.SEM_PROFESSOR, None, usuario=self.coord)
++
++    def linhas(self):
++        return self.comp.alocacoes_turma_docente.count()
++
++    def test_unidade_nao_abre_segunda_turma_sozinha(self):
++        with self.assertRaises(services.AlocacaoError) as ctx:
++            services.definir_escolha(
++                self.comp, self.unidade, services.SEM_PROFESSOR, services.NOVA_LINHA, usuario=self.coord
++            )
++        self.assertTrue(ctx.exception.requer_autorizacao)
++        self.assertEqual(self.linhas(), 1)
++
++    def test_pedido_aprovado_abre_a_turma(self):
++        pedido = services.solicitar_turma_componente(self.comp, self.unidade, 'Turma lotada.', self.coord)
++        self.assertEqual(pedido.quantidade_turmas, 2)
++        request = RequestFactory().post('/')
++        request.user = self.desup
++        decidir_solicitacao_professor_externo(
++            request=request, solicitacao_id=pedido.pk, decisao=Solicitacao.StatusChoices.APROVADA,
++        )
++        self.assertEqual(self.linhas(), 2)
++        self.comp.refresh_from_db()
++        self.assertEqual(self.comp.quantidade_turmas, 2)
++        self.assertEqual(services.limite_turmas_componente(self.comp, self.unidade), 2)
++
++    def test_desup_abre_turma_extra_direto(self):
++        services.definir_escolha(
++            self.comp, self.unidade, services.SEM_PROFESSOR, services.NOVA_LINHA, usuario=self.desup
++        )
++        self.assertEqual(self.linhas(), 2)
+diff --git a/project_root/apps/allocations/views.py b/project_root/apps/allocations/views.py
+index 140c42f..2c2c533 100644
+--- a/project_root/apps/allocations/views.py
++++ b/project_root/apps/allocations/views.py
+@@ -251,6 +251,21 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
+                     and any(linha.turma_id for linha in componente.linhas_carregadas)
+                 )
+ 
++            # Turma adicional por componente: limite sem pedido e pedidos aguardando a DESUP.
++            if unidade_selecionada is not None and not turma_unica:
++                pendentes_turma = services.componentes_com_pedido_pendente(
++                    unidade_selecionada,
++                    [c.pk for c in matriz_selecionada.componentes_carregados],
++                )
++                aprovadas = services.turmas_aprovadas_por_componente(
++                    unidade_selecionada,
++                    [c.pk for c in matriz_selecionada.componentes_carregados],
++                )
++                for componente in matriz_selecionada.componentes_carregados:
++                    componente.pedido_turma_pendente = componente.pk in pendentes_turma
++                    componente.limite_turmas = max(
++                        1, aprovadas.get(componente.pk, 0), len(componente.linhas_carregadas)
++                    )
+             outros_componentes_sem_docente = max(0, componentes_sem_docente - pendentes_matriz)
+             periodos_disponiveis = sorted(
+                 periodos_set,
+@@ -510,7 +525,10 @@ def _eh_ajax(request):
+ 
+ def _resposta_erro(request, erro):
+     if _eh_ajax(request):
+-        return JsonResponse({'ok': False, 'message': erro.message}, status=erro.status)
++        corpo = {'ok': False, 'message': erro.message}
++        if getattr(erro, 'requer_autorizacao', False):
++            corpo['requer_autorizacao'] = True
++        return JsonResponse(corpo, status=erro.status)
+     messages.error(request, erro.message)
+     return redirect(request.META.get('HTTP_REFERER', '/alocacao-curricular/'))
+ 
+@@ -762,6 +780,28 @@ class RemoverTurmaCapView(LoginRequiredMixin, PerfilRequiredMixin, View):
+         return _resposta_ok(request, msg, {'reload': True})
+ 
+ 
++class SolicitarTurmaComponenteView(LoginRequiredMixin, PerfilRequiredMixin, View):
++    """A unidade pede à DESUP mais uma turma de um componente (fora do CAP de regente)."""
++    allowed_profiles = ['COORDENADOR_UNIDADE']
++
++    def post(self, request, pk):
++        comp, unidade, erro_resposta = _contexto_componente(request, pk)
++        if erro_resposta:
++            return erro_resposta
++        try:
++            pedido = services.solicitar_turma_componente(
++                comp, unidade, request.POST.get('justificativa', ''), request.user
++            )
++        except services.AlocacaoError as erro:
++            return _resposta_erro(request, erro)
++        return _resposta_ok(
++            request,
++            f'Pedido da {pedido.quantidade_turmas}ª turma de {comp.nome_disciplina} enviado à DESUP. '
++            'A turma será aberta quando a DESUP aprovar.',
++            {'reload': True, 'solicitado': True},
++        )
++
++
+ class QuantidadeTurmasComponenteView(LoginRequiredMixin, PerfilRequiredMixin, View):
+     """Grava a quantidade de turmas ofertadas do componente (somente números)."""
+     allowed_profiles = ['DESUP', 'COORDENADOR_UNIDADE']
+@@ -774,7 +814,7 @@ class QuantidadeTurmasComponenteView(LoginRequiredMixin, PerfilRequiredMixin, Vi
+             return erro_resposta
+         try:
+             msg, quantidade = services.definir_quantidade_turmas(
+-                comp, unidade, request.POST.get('quantidade_turmas')
++                comp, unidade, request.POST.get('quantidade_turmas'), usuario=request.user
+             )
+         except services.AlocacaoError as erro:
+             return _resposta_erro(request, erro)
+diff --git a/project_root/apps/core/migrations/0028_solicitacao_turma_componente.py b/project_root/apps/core/migrations/0028_solicitacao_turma_componente.py
+new file mode 100644
+index 0000000..10741c6
+--- /dev/null
++++ b/project_root/apps/core/migrations/0028_solicitacao_turma_componente.py
+@@ -0,0 +1,34 @@
++# Generated by Django 6.0.3 on 2026-12-08 14:08
++
++import django.db.models.deletion
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("core", "0027_solicitacao_abertura_turma"),
++        ("courses", "0012_cap_modalidade_turma_regencia"),
++    ]
++
++    operations = [
++        migrations.AddField(
++            model_name="solicitacaoprofessorexterno",
++            name="componente",
++            field=models.ForeignKey(
++                blank=True,
++                null=True,
++                on_delete=django.db.models.deletion.CASCADE,
++                related_name="solicitacoes_turma",
++                to="courses.matrixcomponent",
++                verbose_name="Componente da turma",
++            ),
++        ),
++        migrations.AddField(
++            model_name="solicitacaoprofessorexterno",
++            name="quantidade_turmas",
++            field=models.PositiveSmallIntegerField(
++                blank=True, null=True, verbose_name="Quantidade de turmas pedida"
++            ),
++        ),
++    ]
+diff --git a/project_root/apps/core/models.py b/project_root/apps/core/models.py
+index 4f02db8..e130e57 100644
+--- a/project_root/apps/core/models.py
++++ b/project_root/apps/core/models.py
+@@ -602,6 +602,21 @@ class SolicitacaoProfessorExterno(models.Model):
+         verbose_name="Etapa da turma",
+         help_text="Usado nas solicitações de abertura de turma.",
+     )
++    # Turma adicional de um componente (ensino superior, anos finais, médio…):
++    # a unidade pede a turma de número `quantidade_turmas` daquele componente.
++    componente = models.ForeignKey(
++        "courses.MatrixComponent",
++        on_delete=models.CASCADE,
++        null=True,
++        blank=True,
++        related_name="solicitacoes_turma",
++        verbose_name="Componente da turma",
++    )
++    quantidade_turmas = models.PositiveSmallIntegerField(
++        null=True,
++        blank=True,
++        verbose_name="Quantidade de turmas pedida",
++    )
+     semestre = models.CharField(
+         max_length=6,
+         validators=[
+@@ -673,8 +688,10 @@ class SolicitacaoProfessorExterno(models.Model):
+             erros["professor"] = "Informe o professor e a unidade de origem da cessão."
+         if self.tipo == self.TipoChoices.CADASTRO and not self.professor_nome.strip():
+             erros["professor_nome"] = "Informe o nome do professor a cadastrar."
+-        if self.tipo == self.TipoChoices.TURMA and not (self.matriz_id and self.etapa.strip()):
+-            erros["etapa"] = "Informe a matriz e a etapa da turma a abrir."
++        if self.tipo == self.TipoChoices.TURMA and not (
++            self.matriz_id and (self.etapa.strip() or self.componente_id)
++        ):
++            erros["etapa"] = "Informe a matriz e a etapa (ou o componente) da turma a abrir."
+ 
+         if self.professor_id and self.unidade_origem_id:
+             vinculado = (
+@@ -704,11 +721,19 @@ class SolicitacaoProfessorExterno(models.Model):
+ 
+     @property
+     def descricao_turma(self):
+-        """Ex.: "1º Ano — MC-AI" (só para solicitações de abertura de turma)."""
++        """Ex.: "1º Ano — MC-AI" ou "Cálculo I (1º Período), 2ª turma — MC-ADM"."""
+         if not self.eh_turma:
+             return ""
+         matriz = self.matriz.nome if self.matriz_id else ""
+-        return f"{self.etapa} — {matriz}" if matriz else self.etapa
++        if self.componente_id:
++            alvo = self.componente.nome_disciplina
++            if self.etapa:
++                alvo += f" ({self.etapa})"
++            if self.quantidade_turmas:
++                alvo += f", {self.quantidade_turmas}ª turma"
++        else:
++            alvo = self.etapa
++        return f"{alvo} — {matriz}" if matriz else alvo
+ 
+     def __str__(self):
+         if self.eh_turma:
+diff --git a/project_root/apps/core/priority1.py b/project_root/apps/core/priority1.py
+index 6d0a1c9..a4453e8 100644
+--- a/project_root/apps/core/priority1.py
++++ b/project_root/apps/core/priority1.py
+@@ -237,8 +237,16 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
+     if unidade_id:
+         excecoes = excecoes.filter(unidade_id=unidade_id)
+     adicionais = defaultdict(Decimal)
+-    for unidade, horas in excecoes.values_list("unidade_id", "horas_adicionais"):
+-        adicionais[unidade] += _decimal(horas)
++    from apps.professors.services import obter_cargas_rat
++
++    excecoes = list(excecoes.select_related("professor", "professor__tipo_contrato"))
++    comuns = {e.professor_id: e.professor for e in excecoes if e.professor_id and not e.ingresso_externo}
++    cargas = obter_cargas_rat(list(comuns.values())) if comuns else {}
++    for excecao in excecoes:
++        # RAT comum só vale com a carga regular completa; RAT de ingresso vale sempre.
++        if excecao.professor_id in comuns and not cargas[str(excecao.professor_id)]["completa"]:
++            continue
++        adicionais[excecao.unidade_id] += _decimal(excecao.horas_adicionais)
+ 
+     unidades_no_limite = []
+     for limite in limites:
+diff --git a/project_root/apps/core/services.py b/project_root/apps/core/services.py
+index b515af3..9f22c12 100644
+--- a/project_root/apps/core/services.py
++++ b/project_root/apps/core/services.py
+@@ -323,7 +323,7 @@ def decidir_solicitacao_professor_externo(*, request, solicitacao_id, decisao, m
+ 
+     solicitacao = (
+         SolicitacaoProfessorExterno.objects.select_for_update(of=("self",))
+-        .select_related("professor", "unidade_solicitante", "unidade_origem")
++        .select_related("professor", "unidade_solicitante", "unidade_origem", "matriz", "componente")
+         .get(pk=solicitacao_id)
+     )
+     if solicitacao.status != SolicitacaoProfessorExterno.StatusChoices.PENDENTE:
+@@ -363,8 +363,8 @@ def decidir_solicitacao_professor_externo(*, request, solicitacao_id, decisao, m
+             f"O pedido de nova turma de {solicitacao.descricao_turma} para a unidade "
+             f"{solicitacao.unidade_solicitante.sigla} foi {estado} pela DESUP."
+         )
+-        if turma_criada is not None:
+-            mensagem += f" Turma criada: {turma_criada.identificador}."
++        if turma_criada:
++            mensagem += f" Turma aberta: {turma_criada}."
+     else:
+         mensagem = (
+             f"A solicitação ({solicitacao.get_tipo_display().lower()}) do professor {solicitacao.nome_professor} para a unidade "
+@@ -458,6 +458,16 @@ def decidir_excecao_carga(*, request, excecao_id, decisao, motivo=""):
+         raise ValidationError("Esta exceção já foi decidida ou cancelada.")
+     if decisao == ExcecaoCargaUnidade.StatusChoices.RECUSADA and not motivo.strip():
+         raise ValidationError("Informe o motivo da recusa.")
++    if (
++        decisao == ExcecaoCargaUnidade.StatusChoices.APROVADA
++        and excecao.professor_id
++        and not excecao.ingresso_externo
++        and excecao.professor.carga_rat_ingresso_externo_vigente is None
++    ):
++        from apps.professors.services import obter_cargas_rat, MENSAGEM_CARGA_RAT_INCOMPLETA
++
++        if not obter_cargas_rat([excecao.professor])[str(excecao.professor_id)]['completa']:
++            raise ValidationError(MENSAGEM_CARGA_RAT_INCOMPLETA)
+ 
+     excecao.status = decisao
+     excecao.motivo_decisao = motivo.strip()
+diff --git a/project_root/apps/extra_curricular/admin.py b/project_root/apps/extra_curricular/admin.py
+index 2cd57b4..25d7670 100644
+--- a/project_root/apps/extra_curricular/admin.py
++++ b/project_root/apps/extra_curricular/admin.py
+@@ -34,7 +34,7 @@ class ReducaoCargaHorariaInline(TabularInline):
+ class LicencaDocenteInline(TabularInline):
+     model  = LicencaDocente
+     extra  = 0
+-    fields = ["motivo_licenca", "data_inicio", "data_fim", "horas_reduzidas", "parecer_desup", "motivo_parecer"]
++    fields = ["tipo_licenca", "motivo_licenca", "data_inicio", "data_fim", "horas_reduzidas", "parecer_desup", "motivo_parecer"]
+ 
+ 
+ # ── PendenciaExtra Admin ──────────────────────────────────────────────────────
+diff --git a/project_root/apps/extra_curricular/forms.py b/project_root/apps/extra_curricular/forms.py
+index 2a3502a..8bbedaa 100644
+--- a/project_root/apps/extra_curricular/forms.py
++++ b/project_root/apps/extra_curricular/forms.py
+@@ -260,12 +260,13 @@ ReducaoCargaHorariaFormSet = inlineformset_factory(
+ class LicencaDocenteForm(forms.ModelForm):
+     class Meta:
+         model  = LicencaDocente
+-        fields = ["motivo_licenca", "data_inicio", "data_fim", "horas_reduzidas"]
++        fields = ["tipo_licenca", "motivo_licenca", "data_inicio", "data_fim", "horas_reduzidas"]
+         widgets = {
++            "tipo_licenca": forms.Select(attrs={"class": _INPUT}),
+             "motivo_licenca": forms.Textarea(attrs={
+                 "class": _TEXTAREA,
+                 "rows": 2,
+-                "placeholder": "Tipo e motivo da licença (ex.: licença-saúde, capacitação)...",
++                "placeholder": "Observação (obrigatória em \"Outra\": ex.: capacitação, pós-graduação)...",
+             }),
+             "data_inicio": forms.DateInput(attrs={"class": _INPUT, "type": "date"}, format="%Y-%m-%d"),
+             "data_fim": forms.DateInput(attrs={"class": _INPUT, "type": "date"}, format="%Y-%m-%d"),
+@@ -288,6 +289,11 @@ class LicencaDocenteForm(forms.ModelForm):
+         inicio, fim = cleaned.get("data_inicio"), cleaned.get("data_fim")
+         if inicio and fim and fim < inicio:
+             self.add_error("data_fim", "O fim da licença não pode ser anterior ao início.")
++        if (
++            cleaned.get("tipo_licenca") == LicencaDocente.TipoLicencaChoices.OUTRA
++            and not (cleaned.get("motivo_licenca") or "").strip()
++        ):
++            self.add_error("motivo_licenca", "Descreva a licença quando o tipo for \"Outra\".")
+         return cleaned
+ 
+ 
+@@ -296,7 +302,7 @@ LicencaDocenteFormSet = inlineformset_factory(
+     LicencaDocente,
+     form=LicencaDocenteForm,
+     formset=BasePendenciaFormSet,
+-    fields=["motivo_licenca", "data_inicio", "data_fim", "horas_reduzidas"],
++    fields=["tipo_licenca", "motivo_licenca", "data_inicio", "data_fim", "horas_reduzidas"],
+     extra=1,
+     can_delete=True,
+ )
+diff --git a/project_root/apps/extra_curricular/migrations/0009_licenca_tipo.py b/project_root/apps/extra_curricular/migrations/0009_licenca_tipo.py
+new file mode 100644
+index 0000000..3de556e
+--- /dev/null
++++ b/project_root/apps/extra_curricular/migrations/0009_licenca_tipo.py
+@@ -0,0 +1,36 @@
++# Generated by Django 6.0.3 on 2026-12-08 14:08
++
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("extra_curricular", "0008_regularizar_sei_legado"),
++    ]
++
++    operations = [
++        migrations.AddField(
++            model_name="licencadocente",
++            name="tipo_licenca",
++            field=models.CharField(
++                choices=[
++                    ("MEDICA", "Licença médica"),
++                    ("SINDICAL", "Licença sindical"),
++                    ("OUTRA", "Outra"),
++                ],
++                default="OUTRA",
++                max_length=10,
++                verbose_name="Tipo de licença",
++            ),
++        ),
++        migrations.AlterField(
++            model_name="licencadocente",
++            name="motivo_licenca",
++            field=models.TextField(
++                blank=True,
++                help_text='Obrigatório quando o tipo for "Outra" (ex.: capacitação, pós-graduação).',
++                verbose_name="Motivo / observação",
++            ),
++        ),
++    ]
+diff --git a/project_root/apps/extra_curricular/models.py b/project_root/apps/extra_curricular/models.py
+index e8a0a57..baa987e 100644
+--- a/project_root/apps/extra_curricular/models.py
++++ b/project_root/apps/extra_curricular/models.py
+@@ -446,9 +446,21 @@ class LicencaDocente(models.Model):
+         related_name="licencas",
+         verbose_name="Pendência",
+     )
++    class TipoLicencaChoices(models.TextChoices):
++        MEDICA = "MEDICA", "Licença médica"
++        SINDICAL = "SINDICAL", "Licença sindical"
++        OUTRA = "OUTRA", "Outra"
++
++    tipo_licenca = models.CharField(
++        max_length=10,
++        choices=TipoLicencaChoices.choices,
++        default=TipoLicencaChoices.OUTRA,
++        verbose_name="Tipo de licença",
++    )
+     motivo_licenca = models.TextField(
+-        verbose_name="Tipo / motivo da licença",
+-        help_text="Ex.: licença-saúde, licença-maternidade, capacitação, afastamento para pós-graduação.",
++        blank=True,
++        verbose_name="Motivo / observação",
++        help_text="Obrigatório quando o tipo for \"Outra\" (ex.: capacitação, pós-graduação).",
+     )
+     data_inicio = models.DateField(verbose_name="Início da licença")
+     data_fim = models.DateField(
+diff --git a/project_root/apps/extra_curricular/services.py b/project_root/apps/extra_curricular/services.py
+index ce83664..43bb2f5 100644
+--- a/project_root/apps/extra_curricular/services.py
++++ b/project_root/apps/extra_curricular/services.py
+@@ -418,13 +418,19 @@ def get_pendencias_data(unidade_id: int, semestre: str, q: str = ""):
+                         ),
+                         "ch_faltante": ch_faltante,
+                         "pendencia": pendencia,
+-                        "justificativa_detalhe": f"Licença ({item.horas_reduzidas}h) - Motivo: {item.motivo_licenca}",
++                        "justificativa_detalhe": (
++                            f"{item.get_tipo_licenca_display()} ({item.horas_reduzidas}h)"
++                            + (f" - {item.motivo_licenca}" if item.motivo_licenca else "")
++                        ),
+                         "status_item": (
+                             PendenciaExtra.StatusChoices.RASCUNHO
+                             if status_rascunho else item.parecer_desup
+                         ),
+                         "justificativa_ch": item.ch_aprovada,
+-                        "justificativa_tipo": "Licença",
++                        "justificativa_tipo": (
++                            "Licença" if item.tipo_licenca == item.TipoLicencaChoices.OUTRA
++                            else item.get_tipo_licenca_display()
++                        ),
+                         "sei_numero": pendencia.sei_numero,
+                         "item_tipo": "lic",
+                         "item_pk": item.pk,
+diff --git a/project_root/config/urls.py b/project_root/config/urls.py
+index a9a691c..c2d523d 100644
+--- a/project_root/config/urls.py
++++ b/project_root/config/urls.py
+@@ -22,7 +22,7 @@ from apps.accounts.views import (
+ from apps.core.views import DashboardView, DashboardDesupView, DashboardUnidadeView, DashboardProfessoresPartialView
+ from django.contrib.auth import views as auth_views
+ from apps.extra_curricular.views import JustificativasListView
+-from apps.allocations.views import AllocCurricularView, LiberarAlocacaoView, AprovarAlocacaoUnidadeView, DesfazerAprovacaoUnidadeView, AlocarDocenteComponenteView, QuantidadeTurmasComponenteView, BuscarProfessoresView, CriarTurmaCapView, DefinirRegenteTurmaView, RemoverTurmaCapView
++from apps.allocations.views import AllocCurricularView, LiberarAlocacaoView, AprovarAlocacaoUnidadeView, DesfazerAprovacaoUnidadeView, AlocarDocenteComponenteView, QuantidadeTurmasComponenteView, SolicitarTurmaComponenteView, BuscarProfessoresView, CriarTurmaCapView, DefinirRegenteTurmaView, RemoverTurmaCapView
+ 
+ urlpatterns = [
+     # acesso ao perfil SuperAdmin via Admin Site Customizado
+@@ -68,6 +68,7 @@ urlpatterns = [
+     path('alocacao-curricular/', AllocCurricularView.as_view(), name='alloc_curricular'),
+     path('alocacao-curricular/componente/<int:pk>/alocar/', AlocarDocenteComponenteView.as_view(), name='alocar_docente_componente'),
+     path('alocacao-curricular/componente/<int:pk>/turmas/', QuantidadeTurmasComponenteView.as_view(), name='quantidade_turmas_componente'),
++    path('alocacao-curricular/componente/<int:pk>/turma/solicitar/', SolicitarTurmaComponenteView.as_view(), name='solicitar_turma_componente'),
+     path('alocacao-curricular/matriz/<int:pk>/turma/nova/', CriarTurmaCapView.as_view(), name='criar_turma_cap'),
+     path('alocacao-curricular/turma/<int:pk>/regente/', DefinirRegenteTurmaView.as_view(), name='definir_regente_turma'),
+     path('alocacao-curricular/turma/<int:pk>/remover/', RemoverTurmaCapView.as_view(), name='remover_turma_cap'),
+diff --git a/project_root/templates/allocations/alloc_curricular.html b/project_root/templates/allocations/alloc_curricular.html
+index 1373d54..b45d6a0 100644
+--- a/project_root/templates/allocations/alloc_curricular.html
++++ b/project_root/templates/allocations/alloc_curricular.html
+@@ -426,12 +426,16 @@
+       </div>
+       {% if user.perfil == 'COORDENADOR_UNIDADE' %}
+       <p class="ac-add-nota"><i class="ph ph-info" aria-hidden="true"></i>
+-        A primeira turma de cada ano é aberta aqui. A partir da segunda, o pedido vai para a DESUP (Solicitações) e a turma é aberta quando ela aprovar.</p>
++        <span><b>Observação:</b> só é possível criar uma turma por ano. A partir da segunda, o pedido vai para a DESUP (Solicitações) e a turma é aberta quando ela aprovar.</span></p>
+       {% endif %}
+       {% endif %}
+     </div>
+     {% endif %}
+ 
++    {% if not item.turma_unica and user.perfil == 'COORDENADOR_UNIDADE' %}
++    <p class="ac-obs-turma"><i class="ph ph-info" aria-hidden="true"></i>
++      <span><b>Observação:</b> cada componente começa com uma turma. Para abrir outra (inclusive no ensino superior), use o <b>+ Adicionar</b>: o pedido vai para a DESUP e a turma é aberta quando ela aprovar.</span></p>
++    {% endif %}
+     <div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden overflow-x-auto">
+       <table class="w-full text-left border-collapse whitespace-nowrap min-w-max stack-table">
+         <thead class="bg-[#025c9f] text-white">
+@@ -467,14 +471,21 @@
+                 {% endfor %}
+               </div>
+               {% if user.perfil == 'DESUP' or user.perfil == 'COORDENADOR_UNIDADE' %}{% if not item.turma_unica %}
++              {% if user.perfil == 'COORDENADOR_UNIDADE' and comp.pedido_turma_pendente %}
++              <span class="ac-etapa-btn aguardando mt-1.5" title="Pedido de nova turma de {{ comp.nome_disciplina }} aguardando a DESUP">
++                <i class="ph ph-hourglass" aria-hidden="true"></i><span class="ac-etapa-tag">Nova turma aguardando DESUP</span>
++              </span>
++              {% else %}
+               <button type="button"
+                       class="ac-add mt-1.5 inline-flex items-center gap-1 rounded border border-dashed border-slate-300 px-2.5 py-1 text-xs font-bold text-[#025c9f] hover:border-[#025c9f] hover:bg-blue-50 transition-colors"
++                      {% if user.perfil == 'COORDENADOR_UNIDADE' %}data-limite="{{ comp.limite_turmas|default:1 }}" data-solicitar-url="{% url 'solicitar_turma_componente' pk=comp.id %}" data-comp-nome="{{ comp.nome_disciplina }}"{% endif %}
+                       title="Adicionar outro docente ou carência"
+                       aria-label="Adicionar outro docente ou carência para {{ comp.nome_disciplina }}"
+                       {% if window_fechada and user.perfil != 'DESUP' %}data-window-lock="true" data-window-area="{{ window_area_label }}" data-window-action="{{ window_action_label }}" data-window-target="{{ comp.nome_disciplina }}" data-window-message="{{ window_message }}"{% endif %}>
+                 <i class="ph ph-plus-circle text-sm" aria-hidden="true"></i>
+                 <span class="sr-only sm:not-sr-only">Adicionar</span>
+               </button>
++              {% endif %}
+               {% endif %}{% endif %}
+             </td>
+             <td class="px-4 py-2 text-center" data-label="Turmas">
+@@ -541,8 +552,8 @@
+       </div>
+       <button type="button" class="ac-modal-x" data-fechar aria-label="Fechar"><i class="ph ph-x"></i></button>
+     </div>
+-    <p class="ac-modal-texto">Abrir mais de uma turma por ano depende de autorização da DESUP. O pedido vai para o canal de <b>Solicitações</b> da DESUP e a turma é criada assim que ela aprovar.</p>
+-    <label for="acTurmaJustificativa" class="ac-modal-rotulo">Justificativa para a DESUP</label>
++    <p class="ac-modal-texto">Só é possível criar uma turma por ano/componente — inclusive no ensino superior. Turmas adicionais dependem de autorização da DESUP: o pedido vai para o canal de <b>Solicitações</b> e a turma é aberta assim que ela aprovar.</p>
++    <label for="acTurmaJustificativa" class="ac-modal-rotulo">Observação para a DESUP</label>
+     <textarea id="acTurmaJustificativa" rows="4" maxlength="2000" placeholder="Ex.: 38 alunos matriculados no 1º Ano; a sala comporta 30."></textarea>
+     <p class="ac-modal-erro" data-erro role="alert"></p>
+     <div class="ac-modal-acoes">
+@@ -561,6 +572,7 @@
+   .ac-etapa-btn.aguardando{border-style:solid;border-color:#e2e8f0;background:#f8fafc;color:#64748b;cursor:default}
+   .ac-etapa-tag{border-radius:999px;padding:0 .45rem;font-size:.62rem;font-weight:800;background:rgba(0,0,0,.06)}
+   .ac-add-nota{display:flex;gap:.35rem;align-items:flex-start;margin:0;padding:0 1rem .8rem;font-size:.72rem;color:#64748b}
++  .ac-obs-turma{display:flex;gap:.45rem;align-items:flex-start;margin:0;padding:.6rem .85rem;border:1px solid #fde68a;background:#fffbeb;border-radius:.75rem;font-size:.78rem;color:#92400e}
+   .ac-modal{position:fixed;inset:0;z-index:160;display:flex;align-items:center;justify-content:center;padding:1rem;background:rgba(15,23,42,.45)}
+   .ac-modal[hidden]{display:none}
+   .ac-modal-caixa{width:min(520px,100%);background:#fff;border-radius:1rem;box-shadow:0 20px 50px rgba(15,23,42,.25);padding:1.25rem;display:flex;flex-direction:column;gap:.6rem}
+@@ -1276,6 +1288,19 @@
+         const pendente = slots.querySelector('.ac-docente[data-linha-id="novo"]');
+         if (pendente) { pendente.querySelector('.ac-input').focus(); return; }
+ 
++        // Turma adicional: a partir da segunda, a unidade pede autorização à DESUP.
++        if (btn.dataset.solicitarUrl) {
++          const linhas = slots.querySelectorAll('.ac-docente').length;
++          const limite = parseInt(btn.dataset.limite || '1', 10);
++          if (linhas >= limite && typeof window.acPedirAutorizacaoTurma === 'function') {
++            window.acPedirAutorizacaoTurma({
++              dataset: { url: btn.dataset.solicitarUrl, etapa: btn.dataset.compNome || '' },
++              focus: () => btn.focus(),
++            }, `${btn.dataset.compNome || 'Este componente'} já tem ${linhas} turma${linhas === 1 ? '' : 's'}.`);
++            return;
++          }
++        }
++
+         const modelo = document.getElementById('acSlotTemplate').content.firstElementChild.cloneNode(true);
+         const raiz = modelo.querySelector('.ac-docente');
+         const nome = slots.dataset.compNome || '';
+@@ -1460,6 +1485,7 @@
+     setTimeout(function () { campo.focus(); }, 30);
+     modalTurma._btn = btn;
+   }
++  window.acPedirAutorizacaoTurma = pedirAutorizacao;
+   if (modalTurma) {
+     const fechar = function () { modalTurma.hidden = true; if (modalTurma._btn) modalTurma._btn.focus(); };
+     modalTurma.addEventListener('click', function (e) {
+@@ -1470,7 +1496,7 @@
+       e.preventDefault();
+       const campo = modalTurma.querySelector('textarea');
+       const texto = campo.value.trim();
+-      if (!texto) { modalTurma.querySelector('[data-erro]').textContent = 'Explique por que a nova turma é necessária.'; campo.focus(); return; }
++      if (!texto) { modalTurma.querySelector('[data-erro]').textContent = 'Escreva a observação: por que a nova turma é necessária.'; campo.focus(); return; }
+       enviarTurma(modalTurma._btn, texto, modalTurma.querySelector('[type=submit]'));
+     });
+   }
+diff --git a/project_root/templates/extra_curricular/partials/_accordion_licenca.html b/project_root/templates/extra_curricular/partials/_accordion_licenca.html
+index 7099549..be46510 100644
+--- a/project_root/templates/extra_curricular/partials/_accordion_licenca.html
++++ b/project_root/templates/extra_curricular/partials/_accordion_licenca.html
+@@ -37,7 +37,7 @@
+               <th class="px-5 py-3">Docente</th>
+               <th class="px-5 py-3 text-center">CH Aprovada (DESUP) (Aprovar)</th>
+               <th class="px-5 py-3 text-center">Horas Abatidas (Solicitado)</th>
+-              <th class="px-5 py-3">Motivo da Licença</th>
++              <th class="px-5 py-3">Tipo / observação</th>
+               <th class="px-5 py-3">Período</th>
+               <th class="px-5 py-3 text-center">Parecer DESUP</th>
+               <th class="px-5 py-3">Motivo do Parecer</th>
+@@ -72,8 +72,9 @@
+                 <span class="ch-preview">{{ item.horas_reduzidas }}h</span>
+               </td>
+ 
+-              <td class="px-5 py-3 max-w-xs" data-label="Motivo da Licença">
+-                <p class="text-xs text-slate-600 leading-relaxed">{{ item.motivo_licenca }}</p>
++              <td class="px-5 py-3 max-w-xs" data-label="Tipo / observação">
++                <span class="inline-block mb-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-sky-50 text-sky-700">{{ item.get_tipo_licenca_display }}</span>
++                {% if item.motivo_licenca %}<p class="text-xs text-slate-600 leading-relaxed">{{ item.motivo_licenca }}</p>{% endif %}
+               </td>
+ 
+               <td class="px-5 py-3 text-xs text-slate-600" data-label="Período">
+@@ -181,7 +182,14 @@
+                 <p class="text-[9px] text-slate-400 mt-0.5">Incrementos de 0,5h</p>
+               </div>
+ 
+-              {# Motivo da Licença #}
++              {# Tipo de licença #}
++              <div>
++                <label class="block text-[10px] font-black text-[#025c9f] uppercase tracking-wide mb-1">{{ lic_row.tipo_licenca.label }}</label>
++                {{ lic_row.tipo_licenca }}
++                {% if lic_row.tipo_licenca.errors %}<p class="text-[10px] text-red-600 font-semibold mt-0.5">{{ lic_row.tipo_licenca.errors.0 }}</p>{% endif %}
++              </div>
++
++              {# Observação da licença #}
+               <div class="md:col-span-2">
+                 <label class="block text-[10px] font-black text-[#025c9f] uppercase tracking-wide mb-1">
+                   {{ lic_row.motivo_licenca.label }}
+@@ -231,10 +239,20 @@
+                 <p class="text-[9px] text-slate-400 mt-0.5">Incrementos de 0,5h</p>
+               </div>
+ 
+-              {# Motivo da Licença #}
++              {# Tipo de licença #}
++              <div>
++                <label class="block text-[10px] font-black text-[#025c9f] uppercase tracking-wide mb-1">Tipo de licença</label>
++                <select name="tipo_licenca" required class="form-field">
++                      <option value="MEDICA">Licença médica</option>
++                      <option value="SINDICAL">Licença sindical</option>
++                      <option value="OUTRA">Outra</option>
++                    </select>
++              </div>
++
++              {# Observação da licença #}
+               <div class="md:col-span-2">
+-                <label class="block text-[10px] font-black text-[#025c9f] uppercase tracking-wide mb-1">Motivo da Licença</label>
+-                <input type="text" name="motivo_licenca" required class="form-field">
++                <label class="block text-[10px] font-black text-[#025c9f] uppercase tracking-wide mb-1">Observação (obrigatória em "Outra")</label>
++                <input type="text" name="motivo_licenca" class="form-field">
+               </div>
+             </div>
+           {% endif %}
+diff --git a/project_root/templates/extra_curricular/partials/_accordion_licenca_lote.html b/project_root/templates/extra_curricular/partials/_accordion_licenca_lote.html
+index 6ac8332..e781eff 100644
+--- a/project_root/templates/extra_curricular/partials/_accordion_licenca_lote.html
++++ b/project_root/templates/extra_curricular/partials/_accordion_licenca_lote.html
+@@ -37,7 +37,7 @@
+               <th class="px-5 py-3">Docente</th>
+               <th class="px-5 py-3 text-center">CH Aprovada (DESUP) (Aprovar)</th>
+               <th class="px-5 py-3 text-center">Horas Abatidas (Solicitado)</th>
+-              <th class="px-5 py-3">Motivo da Licença</th>
++              <th class="px-5 py-3">Tipo / observação</th>
+               <th class="px-5 py-3">Período</th>
+               <th class="px-5 py-3 text-center">Parecer DESUP</th>
+               <th class="px-5 py-3">Motivo do Parecer</th>
+@@ -73,8 +73,9 @@
+                 <span class="ch-preview">{{ item.horas_reduzidas }}h</span>
+               </td>
+ 
+-              <td class="px-5 py-3 max-w-xs" data-label="Motivo da Licença">
+-                <p class="text-xs text-slate-600 leading-relaxed">{{ item.motivo_licenca }}</p>
++              <td class="px-5 py-3 max-w-xs" data-label="Tipo / observação">
++                <span class="inline-block mb-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-sky-50 text-sky-700">{{ item.get_tipo_licenca_display }}</span>
++                {% if item.motivo_licenca %}<p class="text-xs text-slate-600 leading-relaxed">{{ item.motivo_licenca }}</p>{% endif %}
+               </td>
+ 
+               <td class="px-5 py-3 text-xs text-slate-600" data-label="Período">
+@@ -163,7 +164,8 @@
+               <thead>
+                 <tr class="text-[10px] font-black text-[#025c9f] uppercase tracking-wide">
+                   <th class="pb-2 pr-4">Selecione o Docente</th>
+-                  <th class="pb-2 pr-4">Motivo da Licença</th>
++                  <th class="pb-2 pr-4">Tipo de licença</th>
++                  <th class="pb-2 pr-4">Observação</th>
+                   <th class="pb-2 pr-4 w-40">Início</th>
+                   <th class="pb-2 pr-4 w-40">Fim (opcional)</th>
+                   <th class="pb-2 pr-4 w-32 text-center">Horas Abatidas</th>
+@@ -179,8 +181,15 @@
+                       {% endfor %}
+                     </select>
+                   </td>
+-                  <td class="pr-4 pb-2 align-top" data-label="Motivo da Licença">
+-                    <input type="text" name="motivo_licenca" required placeholder="Ex: Licença-saúde" class="form-field w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#025c9f]">
++                  <td class="pr-4 pb-2 align-top" data-label="Tipo de licença">
++                    <select name="tipo_licenca" required class="form-field w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#025c9f]">
++                      <option value="MEDICA">Licença médica</option>
++                      <option value="SINDICAL">Licença sindical</option>
++                      <option value="OUTRA">Outra</option>
++                    </select>
++                  </td>
++                  <td class="pr-4 pb-2 align-top" data-label="Observação">
++                    <input type="text" name="motivo_licenca" placeholder="Obrigatória em &quot;Outra&quot;" class="form-field w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#025c9f]">
+                   </td>
+                   <td class="pr-4 pb-2 align-top" data-label="Início">
+                     <input type="date" name="data_inicio" required class="form-field w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#025c9f]">
+diff --git a/project_root/templates/extra_curricular/pendencia_detail.html b/project_root/templates/extra_curricular/pendencia_detail.html
+index 200bb11..47b2043 100644
+--- a/project_root/templates/extra_curricular/pendencia_detail.html
++++ b/project_root/templates/extra_curricular/pendencia_detail.html
+@@ -265,6 +265,12 @@
+   {% include 'extra_curricular/partials/_accordion_extensao.html' %}
+ 
+ 
++  {% include 'extra_curricular/partials/_accordion_reducao.html' %}
++
++
++  {% include 'extra_curricular/partials/_accordion_licenca.html' %}
++
++
+ </div>
+ {% endblock %}
+ 
+diff --git a/project_root/templates/extra_curricular/pendencia_list.html b/project_root/templates/extra_curricular/pendencia_list.html
+index 339cad3..3a764f7 100644
+--- a/project_root/templates/extra_curricular/pendencia_list.html
++++ b/project_root/templates/extra_curricular/pendencia_list.html
+@@ -120,6 +120,8 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
+                   <option value="">Todos os tipos</option>
+                   <option value="tcc" {% if justificativa_filtro == 'tcc' %}selected{% endif %}>Orientação de TCC</option>
+                   <option value="extensao" {% if justificativa_filtro == 'extensao' %}selected{% endif %}>Atividade extensionista</option>
++                  <option value="reducao" {% if justificativa_filtro == 'reducao' %}selected{% endif %}>Redução de CH</option>
++                  <option value="licenca" {% if justificativa_filtro == 'licenca' %}selected{% endif %}>Licença (médica, sindical ou outra)</option>
+                   {% if not is_desup %}<option value="sem_registro" {% if justificativa_filtro == 'sem_registro' %}selected{% endif %}>Sem registro</option>{% endif %}
+                 </select>
+                 <i class="ph ph-caret-down pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[#025c9f]"></i>
+diff --git a/project_root/templates/extra_curricular/pendencia_lote.html b/project_root/templates/extra_curricular/pendencia_lote.html
+index 3f01b17..741dd66 100644
+--- a/project_root/templates/extra_curricular/pendencia_lote.html
++++ b/project_root/templates/extra_curricular/pendencia_lote.html
+@@ -189,6 +189,12 @@
+   {% include 'extra_curricular/partials/_accordion_extensao_lote.html' %}
+ 
+ 
++  {% include 'extra_curricular/partials/_accordion_reducao_lote.html' %}
++
++
++  {% include 'extra_curricular/partials/_accordion_licenca_lote.html' %}
++
++
+ 
+   {% include 'extra_curricular/partials/_accordion_supervisao_lote.html' %}
+ 
+diff --git a/project_root/templates/horarios/planejamento.html b/project_root/templates/horarios/planejamento.html
+index 7e4fec9..a9e233b 100644
+--- a/project_root/templates/horarios/planejamento.html
++++ b/project_root/templates/horarios/planejamento.html
+@@ -775,7 +775,7 @@
+     if (sujo) { e.preventDefault(); e.returnValue = ''; }
+   });
+   var h0 = (window.location.hash || '').replace('#', '');
+-  if (h0) { h0.split('&').forEach(function (kv) { var p2 = kv.split('='); if (p2[0] === 'modo' && MODOS.some(function (m) { return m[0] === p2[1]; })) S.modo = p2[1]; if (p2[0] === 'plano' && P[decodeURIComponent(p2[1] || '')]) S.atual = decodeURIComponent(p2[1]); }); }
++  if (h0) { h0.split('&').forEach(function (kv) { var p2 = kv.split('='); if (p2[0] === 'plano' && P[decodeURIComponent(p2[1] || '')]) S.atual = decodeURIComponent(p2[1]); }); }
+   render();
+ })();
+ </script>
+-- 
+2.43.0
+
