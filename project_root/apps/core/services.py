@@ -323,7 +323,7 @@ def decidir_solicitacao_professor_externo(*, request, solicitacao_id, decisao, m
 
     solicitacao = (
         SolicitacaoProfessorExterno.objects.select_for_update(of=("self",))
-        .select_related("professor", "unidade_solicitante", "unidade_origem")
+        .select_related("professor", "unidade_solicitante", "unidade_origem", "matriz", "componente")
         .get(pk=solicitacao_id)
     )
     if solicitacao.status != SolicitacaoProfessorExterno.StatusChoices.PENDENTE:
@@ -363,8 +363,8 @@ def decidir_solicitacao_professor_externo(*, request, solicitacao_id, decisao, m
             f"O pedido de nova turma de {solicitacao.descricao_turma} para a unidade "
             f"{solicitacao.unidade_solicitante.sigla} foi {estado} pela DESUP."
         )
-        if turma_criada is not None:
-            mensagem += f" Turma criada: {turma_criada.identificador}."
+        if turma_criada:
+            mensagem += f" Turma aberta: {turma_criada}."
     else:
         mensagem = (
             f"A solicitação ({solicitacao.get_tipo_display().lower()}) do professor {solicitacao.nome_professor} para a unidade "
@@ -458,6 +458,16 @@ def decidir_excecao_carga(*, request, excecao_id, decisao, motivo=""):
         raise ValidationError("Esta exceção já foi decidida ou cancelada.")
     if decisao == ExcecaoCargaUnidade.StatusChoices.RECUSADA and not motivo.strip():
         raise ValidationError("Informe o motivo da recusa.")
+    if (
+        decisao == ExcecaoCargaUnidade.StatusChoices.APROVADA
+        and excecao.professor_id
+        and not excecao.ingresso_externo
+        and excecao.professor.carga_rat_ingresso_externo_vigente is None
+    ):
+        from apps.professors.services import obter_cargas_rat, MENSAGEM_CARGA_RAT_INCOMPLETA
+
+        if not obter_cargas_rat([excecao.professor])[str(excecao.professor_id)]['completa']:
+            raise ValidationError(MENSAGEM_CARGA_RAT_INCOMPLETA)
 
     excecao.status = decisao
     excecao.motivo_decisao = motivo.strip()

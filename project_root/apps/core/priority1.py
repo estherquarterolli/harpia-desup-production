@@ -237,8 +237,16 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
     if unidade_id:
         excecoes = excecoes.filter(unidade_id=unidade_id)
     adicionais = defaultdict(Decimal)
-    for unidade, horas in excecoes.values_list("unidade_id", "horas_adicionais"):
-        adicionais[unidade] += _decimal(horas)
+    from apps.professors.services import obter_cargas_rat
+
+    excecoes = list(excecoes.select_related("professor", "professor__tipo_contrato"))
+    comuns = {e.professor_id: e.professor for e in excecoes if e.professor_id and not e.ingresso_externo}
+    cargas = obter_cargas_rat(list(comuns.values())) if comuns else {}
+    for excecao in excecoes:
+        # RAT comum só vale com a carga regular completa; RAT de ingresso vale sempre.
+        if excecao.professor_id in comuns and not cargas[str(excecao.professor_id)]["completa"]:
+            continue
+        adicionais[excecao.unidade_id] += _decimal(excecao.horas_adicionais)
 
     unidades_no_limite = []
     for limite in limites:

@@ -37,7 +37,7 @@
               <th class="px-5 py-3">Docente</th>
               <th class="px-5 py-3 text-center">CH Aprovada (DESUP) (Aprovar)</th>
               <th class="px-5 py-3 text-center">Horas Abatidas (Solicitado)</th>
-              <th class="px-5 py-3">Motivo da Licença</th>
+              <th class="px-5 py-3">Tipo / observação</th>
               <th class="px-5 py-3">Período</th>
               <th class="px-5 py-3 text-center">Parecer DESUP</th>
               <th class="px-5 py-3">Motivo do Parecer</th>
@@ -72,8 +72,9 @@
                 <span class="ch-preview">{{ item.horas_reduzidas }}h</span>
               </td>
 
-              <td class="px-5 py-3 max-w-xs" data-label="Motivo da Licença">
-                <p class="text-xs text-slate-600 leading-relaxed">{{ item.motivo_licenca }}</p>
+              <td class="px-5 py-3 max-w-xs" data-label="Tipo / observação">
+                <span class="inline-block mb-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-sky-50 text-sky-700">{{ item.get_tipo_licenca_display }}</span>
+                {% if item.motivo_licenca %}<p class="text-xs text-slate-600 leading-relaxed">{{ item.motivo_licenca }}</p>{% endif %}
               </td>
 
               <td class="px-5 py-3 text-xs text-slate-600" data-label="Período">
@@ -181,7 +182,14 @@
                 <p class="text-[9px] text-slate-400 mt-0.5">Incrementos de 0,5h</p>
               </div>
 
-              {# Motivo da Licença #}
+              {# Tipo de licença #}
+              <div>
+                <label class="block text-[10px] font-black text-[#025c9f] uppercase tracking-wide mb-1">{{ lic_row.tipo_licenca.label }}</label>
+                {{ lic_row.tipo_licenca }}
+                {% if lic_row.tipo_licenca.errors %}<p class="text-[10px] text-red-600 font-semibold mt-0.5">{{ lic_row.tipo_licenca.errors.0 }}</p>{% endif %}
+              </div>
+
+              {# Observação da licença #}
               <div class="md:col-span-2">
                 <label class="block text-[10px] font-black text-[#025c9f] uppercase tracking-wide mb-1">
                   {{ lic_row.motivo_licenca.label }}
@@ -231,10 +239,20 @@
                 <p class="text-[9px] text-slate-400 mt-0.5">Incrementos de 0,5h</p>
               </div>
 
-              {# Motivo da Licença #}
+              {# Tipo de licença #}
+              <div>
+                <label class="block text-[10px] font-black text-[#025c9f] uppercase tracking-wide mb-1">Tipo de licença</label>
+                <select name="tipo_licenca" required class="form-field">
+                      <option value="MEDICA">Licença médica</option>
+                      <option value="SINDICAL">Licença sindical</option>
+                      <option value="OUTRA">Outra</option>
+                    </select>
+              </div>
+
+              {# Observação da licença #}
               <div class="md:col-span-2">
-                <label class="block text-[10px] font-black text-[#025c9f] uppercase tracking-wide mb-1">Motivo da Licença</label>
-                <input type="text" name="motivo_licenca" required class="form-field">
+                <label class="block text-[10px] font-black text-[#025c9f] uppercase tracking-wide mb-1">Observação (obrigatória em "Outra")</label>
+                <input type="text" name="motivo_licenca" class="form-field">
               </div>
             </div>
           {% endif %}

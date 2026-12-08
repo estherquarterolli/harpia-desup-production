@@ -34,7 +34,7 @@ class ReducaoCargaHorariaInline(TabularInline):
 class LicencaDocenteInline(TabularInline):
     model  = LicencaDocente
     extra  = 0
-    fields = ["motivo_licenca", "data_inicio", "data_fim", "horas_reduzidas", "parecer_desup", "motivo_parecer"]
+    fields = ["tipo_licenca", "motivo_licenca", "data_inicio", "data_fim", "horas_reduzidas", "parecer_desup", "motivo_parecer"]
 
 
 # ── PendenciaExtra Admin ──────────────────────────────────────────────────────

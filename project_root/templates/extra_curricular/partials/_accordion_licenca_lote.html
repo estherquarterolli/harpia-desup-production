@@ -37,7 +37,7 @@
               <th class="px-5 py-3">Docente</th>
               <th class="px-5 py-3 text-center">CH Aprovada (DESUP) (Aprovar)</th>
               <th class="px-5 py-3 text-center">Horas Abatidas (Solicitado)</th>
-              <th class="px-5 py-3">Motivo da Licença</th>
+              <th class="px-5 py-3">Tipo / observação</th>
               <th class="px-5 py-3">Período</th>
               <th class="px-5 py-3 text-center">Parecer DESUP</th>
               <th class="px-5 py-3">Motivo do Parecer</th>
@@ -73,8 +73,9 @@
                 <span class="ch-preview">{{ item.horas_reduzidas }}h</span>
               </td>
 
-              <td class="px-5 py-3 max-w-xs" data-label="Motivo da Licença">
-                <p class="text-xs text-slate-600 leading-relaxed">{{ item.motivo_licenca }}</p>
+              <td class="px-5 py-3 max-w-xs" data-label="Tipo / observação">
+                <span class="inline-block mb-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-sky-50 text-sky-700">{{ item.get_tipo_licenca_display }}</span>
+                {% if item.motivo_licenca %}<p class="text-xs text-slate-600 leading-relaxed">{{ item.motivo_licenca }}</p>{% endif %}
               </td>
 
               <td class="px-5 py-3 text-xs text-slate-600" data-label="Período">
@@ -163,7 +164,8 @@
               <thead>
                 <tr class="text-[10px] font-black text-[#025c9f] uppercase tracking-wide">
                   <th class="pb-2 pr-4">Selecione o Docente</th>
-                  <th class="pb-2 pr-4">Motivo da Licença</th>
+                  <th class="pb-2 pr-4">Tipo de licença</th>
+                  <th class="pb-2 pr-4">Observação</th>
                   <th class="pb-2 pr-4 w-40">Início</th>
                   <th class="pb-2 pr-4 w-40">Fim (opcional)</th>
                   <th class="pb-2 pr-4 w-32 text-center">Horas Abatidas</th>
@@ -179,8 +181,15 @@
                       {% endfor %}
                     </select>
                   </td>
-                  <td class="pr-4 pb-2 align-top" data-label="Motivo da Licença">
-                    <input type="text" name="motivo_licenca" required placeholder="Ex: Licença-saúde" class="form-field w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#025c9f]">
+                  <td class="pr-4 pb-2 align-top" data-label="Tipo de licença">
+                    <select name="tipo_licenca" required class="form-field w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#025c9f]">
+                      <option value="MEDICA">Licença médica</option>
+                      <option value="SINDICAL">Licença sindical</option>
+                      <option value="OUTRA">Outra</option>
+                    </select>
+                  </td>
+                  <td class="pr-4 pb-2 align-top" data-label="Observação">
+                    <input type="text" name="motivo_licenca" placeholder="Obrigatória em &quot;Outra&quot;" class="form-field w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#025c9f]">
                   </td>
                   <td class="pr-4 pb-2 align-top" data-label="Início">
                     <input type="date" name="data_inicio" required class="form-field w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#025c9f]">

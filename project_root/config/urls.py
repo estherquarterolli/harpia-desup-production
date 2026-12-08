@@ -22,7 +22,7 @@ from apps.accounts.views import (
 from apps.core.views import DashboardView, DashboardDesupView, DashboardUnidadeView, DashboardProfessoresPartialView
 from django.contrib.auth import views as auth_views
 from apps.extra_curricular.views import JustificativasListView
-from apps.allocations.views import AllocCurricularView, LiberarAlocacaoView, AprovarAlocacaoUnidadeView, DesfazerAprovacaoUnidadeView, AlocarDocenteComponenteView, QuantidadeTurmasComponenteView, BuscarProfessoresView, CriarTurmaCapView, DefinirRegenteTurmaView, RemoverTurmaCapView
+from apps.allocations.views import AllocCurricularView, LiberarAlocacaoView, AprovarAlocacaoUnidadeView, DesfazerAprovacaoUnidadeView, AlocarDocenteComponenteView, QuantidadeTurmasComponenteView, SolicitarTurmaComponenteView, BuscarProfessoresView, CriarTurmaCapView, DefinirRegenteTurmaView, RemoverTurmaCapView
 
 urlpatterns = [
     # acesso ao perfil SuperAdmin via Admin Site Customizado
@@ -68,6 +68,7 @@ urlpatterns = [
     path('alocacao-curricular/', AllocCurricularView.as_view(), name='alloc_curricular'),
     path('alocacao-curricular/componente/<int:pk>/alocar/', AlocarDocenteComponenteView.as_view(), name='alocar_docente_componente'),
     path('alocacao-curricular/componente/<int:pk>/turmas/', QuantidadeTurmasComponenteView.as_view(), name='quantidade_turmas_componente'),
+    path('alocacao-curricular/componente/<int:pk>/turma/solicitar/', SolicitarTurmaComponenteView.as_view(), name='solicitar_turma_componente'),
     path('alocacao-curricular/matriz/<int:pk>/turma/nova/', CriarTurmaCapView.as_view(), name='criar_turma_cap'),
     path('alocacao-curricular/turma/<int:pk>/regente/', DefinirRegenteTurmaView.as_view(), name='definir_regente_turma'),
     path('alocacao-curricular/turma/<int:pk>/remover/', RemoverTurmaCapView.as_view(), name='remover_turma_cap'),

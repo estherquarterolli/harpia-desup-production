@@ -120,6 +120,8 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
                   <option value="">Todos os tipos</option>
                   <option value="tcc" {% if justificativa_filtro == 'tcc' %}selected{% endif %}>Orientação de TCC</option>
                   <option value="extensao" {% if justificativa_filtro == 'extensao' %}selected{% endif %}>Atividade extensionista</option>
+                  <option value="reducao" {% if justificativa_filtro == 'reducao' %}selected{% endif %}>Redução de CH</option>
+                  <option value="licenca" {% if justificativa_filtro == 'licenca' %}selected{% endif %}>Licença (médica, sindical ou outra)</option>
                   {% if not is_desup %}<option value="sem_registro" {% if justificativa_filtro == 'sem_registro' %}selected{% endif %}>Sem registro</option>{% endif %}
                 </select>
                 <i class="ph ph-caret-down pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[#025c9f]"></i>

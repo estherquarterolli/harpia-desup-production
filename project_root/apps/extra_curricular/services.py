@@ -418,13 +418,19 @@ def get_pendencias_data(unidade_id: int, semestre: str, q: str = ""):
                         ),
                         "ch_faltante": ch_faltante,
                         "pendencia": pendencia,
-                        "justificativa_detalhe": f"Licença ({item.horas_reduzidas}h) - Motivo: {item.motivo_licenca}",
+                        "justificativa_detalhe": (
+                            f"{item.get_tipo_licenca_display()} ({item.horas_reduzidas}h)"
+                            + (f" - {item.motivo_licenca}" if item.motivo_licenca else "")
+                        ),
                         "status_item": (
                             PendenciaExtra.StatusChoices.RASCUNHO
                             if status_rascunho else item.parecer_desup
                         ),
                         "justificativa_ch": item.ch_aprovada,
-                        "justificativa_tipo": "Licença",
+                        "justificativa_tipo": (
+                            "Licença" if item.tipo_licenca == item.TipoLicencaChoices.OUTRA
+                            else item.get_tipo_licenca_display()
+                        ),
                         "sei_numero": pendencia.sei_numero,
                         "item_tipo": "lic",
                         "item_pk": item.pk,

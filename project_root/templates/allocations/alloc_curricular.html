@@ -426,12 +426,16 @@
       </div>
       {% if user.perfil == 'COORDENADOR_UNIDADE' %}
       <p class="ac-add-nota"><i class="ph ph-info" aria-hidden="true"></i>
-        A primeira turma de cada ano é aberta aqui. A partir da segunda, o pedido vai para a DESUP (Solicitações) e a turma é aberta quando ela aprovar.</p>
+        <span><b>Observação:</b> só é possível criar uma turma por ano. A partir da segunda, o pedido vai para a DESUP (Solicitações) e a turma é aberta quando ela aprovar.</span></p>
       {% endif %}
       {% endif %}
     </div>
     {% endif %}
 
+    {% if not item.turma_unica and user.perfil == 'COORDENADOR_UNIDADE' %}
+    <p class="ac-obs-turma"><i class="ph ph-info" aria-hidden="true"></i>
+      <span><b>Observação:</b> cada componente começa com uma turma. Para abrir outra (inclusive no ensino superior), use o <b>+ Adicionar</b>: o pedido vai para a DESUP e a turma é aberta quando ela aprovar.</span></p>
+    {% endif %}
     <div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden overflow-x-auto">
       <table class="w-full text-left border-collapse whitespace-nowrap min-w-max stack-table">
         <thead class="bg-[#025c9f] text-white">
@@ -467,14 +471,21 @@
                 {% endfor %}
               </div>
               {% if user.perfil == 'DESUP' or user.perfil == 'COORDENADOR_UNIDADE' %}{% if not item.turma_unica %}
+              {% if user.perfil == 'COORDENADOR_UNIDADE' and comp.pedido_turma_pendente %}
+              <span class="ac-etapa-btn aguardando mt-1.5" title="Pedido de nova turma de {{ comp.nome_disciplina }} aguardando a DESUP">
+                <i class="ph ph-hourglass" aria-hidden="true"></i><span class="ac-etapa-tag">Nova turma aguardando DESUP</span>
+              </span>
+              {% else %}
               <button type="button"
                       class="ac-add mt-1.5 inline-flex items-center gap-1 rounded border border-dashed border-slate-300 px-2.5 py-1 text-xs font-bold text-[#025c9f] hover:border-[#025c9f] hover:bg-blue-50 transition-colors"
+                      {% if user.perfil == 'COORDENADOR_UNIDADE' %}data-limite="{{ comp.limite_turmas|default:1 }}" data-solicitar-url="{% url 'solicitar_turma_componente' pk=comp.id %}" data-comp-nome="{{ comp.nome_disciplina }}"{% endif %}
                       title="Adicionar outro docente ou carência"
                       aria-label="Adicionar outro docente ou carência para {{ comp.nome_disciplina }}"
                       {% if window_fechada and user.perfil != 'DESUP' %}data-window-lock="true" data-window-area="{{ window_area_label }}" data-window-action="{{ window_action_label }}" data-window-target="{{ comp.nome_disciplina }}" data-window-message="{{ window_message }}"{% endif %}>
                 <i class="ph ph-plus-circle text-sm" aria-hidden="true"></i>
                 <span class="sr-only sm:not-sr-only">Adicionar</span>
               </button>
+              {% endif %}
               {% endif %}{% endif %}
             </td>
             <td class="px-4 py-2 text-center" data-label="Turmas">
@@ -541,8 +552,8 @@
       </div>
       <button type="button" class="ac-modal-x" data-fechar aria-label="Fechar"><i class="ph ph-x"></i></button>
     </div>
-    <p class="ac-modal-texto">Abrir mais de uma turma por ano depende de autorização da DESUP. O pedido vai para o canal de <b>Solicitações</b> da DESUP e a turma é criada assim que ela aprovar.</p>
-    <label for="acTurmaJustificativa" class="ac-modal-rotulo">Justificativa para a DESUP</label>
+    <p class="ac-modal-texto">Só é possível criar uma turma por ano/componente — inclusive no ensino superior. Turmas adicionais dependem de autorização da DESUP: o pedido vai para o canal de <b>Solicitações</b> e a turma é aberta assim que ela aprovar.</p>
+    <label for="acTurmaJustificativa" class="ac-modal-rotulo">Observação para a DESUP</label>
     <textarea id="acTurmaJustificativa" rows="4" maxlength="2000" placeholder="Ex.: 38 alunos matriculados no 1º Ano; a sala comporta 30."></textarea>
     <p class="ac-modal-erro" data-erro role="alert"></p>
     <div class="ac-modal-acoes">
@@ -561,6 +572,7 @@
   .ac-etapa-btn.aguardando{border-style:solid;border-color:#e2e8f0;background:#f8fafc;color:#64748b;cursor:default}
   .ac-etapa-tag{border-radius:999px;padding:0 .45rem;font-size:.62rem;font-weight:800;background:rgba(0,0,0,.06)}
   .ac-add-nota{display:flex;gap:.35rem;align-items:flex-start;margin:0;padding:0 1rem .8rem;font-size:.72rem;color:#64748b}
+  .ac-obs-turma{display:flex;gap:.45rem;align-items:flex-start;margin:0;padding:.6rem .85rem;border:1px solid #fde68a;background:#fffbeb;border-radius:.75rem;font-size:.78rem;color:#92400e}
   .ac-modal{position:fixed;inset:0;z-index:160;display:flex;align-items:center;justify-content:center;padding:1rem;background:rgba(15,23,42,.45)}
   .ac-modal[hidden]{display:none}
   .ac-modal-caixa{width:min(520px,100%);background:#fff;border-radius:1rem;box-shadow:0 20px 50px rgba(15,23,42,.25);padding:1.25rem;display:flex;flex-direction:column;gap:.6rem}
@@ -1276,6 +1288,19 @@
         const pendente = slots.querySelector('.ac-docente[data-linha-id="novo"]');
         if (pendente) { pendente.querySelector('.ac-input').focus(); return; }
 
+        // Turma adicional: a partir da segunda, a unidade pede autorização à DESUP.
+        if (btn.dataset.solicitarUrl) {
+          const linhas = slots.querySelectorAll('.ac-docente').length;
+          const limite = parseInt(btn.dataset.limite || '1', 10);
+          if (linhas >= limite && typeof window.acPedirAutorizacaoTurma === 'function') {
+            window.acPedirAutorizacaoTurma({
+              dataset: { url: btn.dataset.solicitarUrl, etapa: btn.dataset.compNome || '' },
+              focus: () => btn.focus(),
+            }, `${btn.dataset.compNome || 'Este componente'} já tem ${linhas} turma${linhas === 1 ? '' : 's'}.`);
+            return;
+          }
+        }
+
         const modelo = document.getElementById('acSlotTemplate').content.firstElementChild.cloneNode(true);
         const raiz = modelo.querySelector('.ac-docente');
         const nome = slots.dataset.compNome || '';
@@ -1460,6 +1485,7 @@
     setTimeout(function () { campo.focus(); }, 30);
     modalTurma._btn = btn;
   }
+  window.acPedirAutorizacaoTurma = pedirAutorizacao;
   if (modalTurma) {
     const fechar = function () { modalTurma.hidden = true; if (modalTurma._btn) modalTurma._btn.focus(); };
     modalTurma.addEventListener('click', function (e) {
@@ -1470,7 +1496,7 @@
       e.preventDefault();
       const campo = modalTurma.querySelector('textarea');
       const texto = campo.value.trim();
-      if (!texto) { modalTurma.querySelector('[data-erro]').textContent = 'Explique por que a nova turma é necessária.'; campo.focus(); return; }
+      if (!texto) { modalTurma.querySelector('[data-erro]').textContent = 'Escreva a observação: por que a nova turma é necessária.'; campo.focus(); return; }
       enviarTurma(modalTurma._btn, texto, modalTurma.querySelector('[type=submit]'));
     });
   }

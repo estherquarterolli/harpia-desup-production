@@ -251,6 +251,21 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
                     and any(linha.turma_id for linha in componente.linhas_carregadas)
                 )
 
+            # Turma adicional por componente: limite sem pedido e pedidos aguardando a DESUP.
+            if unidade_selecionada is not None and not turma_unica:
+                pendentes_turma = services.componentes_com_pedido_pendente(
+                    unidade_selecionada,
+                    [c.pk for c in matriz_selecionada.componentes_carregados],
+                )
+                aprovadas = services.turmas_aprovadas_por_componente(
+                    unidade_selecionada,
+                    [c.pk for c in matriz_selecionada.componentes_carregados],
+                )
+                for componente in matriz_selecionada.componentes_carregados:
+                    componente.pedido_turma_pendente = componente.pk in pendentes_turma
+                    componente.limite_turmas = max(
+                        1, aprovadas.get(componente.pk, 0), len(componente.linhas_carregadas)
+                    )
             outros_componentes_sem_docente = max(0, componentes_sem_docente - pendentes_matriz)
             periodos_disponiveis = sorted(
                 periodos_set,
@@ -510,7 +525,10 @@ def _eh_ajax(request):
 
 def _resposta_erro(request, erro):
     if _eh_ajax(request):
-        return JsonResponse({'ok': False, 'message': erro.message}, status=erro.status)
+        corpo = {'ok': False, 'message': erro.message}
+        if getattr(erro, 'requer_autorizacao', False):
+            corpo['requer_autorizacao'] = True
+        return JsonResponse(corpo, status=erro.status)
     messages.error(request, erro.message)
     return redirect(request.META.get('HTTP_REFERER', '/alocacao-curricular/'))
 
@@ -762,6 +780,28 @@ class RemoverTurmaCapView(LoginRequiredMixin, PerfilRequiredMixin, View):
         return _resposta_ok(request, msg, {'reload': True})
 
 
+class SolicitarTurmaComponenteView(LoginRequiredMixin, PerfilRequiredMixin, View):
+    """A unidade pede à DESUP mais uma turma de um componente (fora do CAP de regente)."""
+    allowed_profiles = ['COORDENADOR_UNIDADE']
+
+    def post(self, request, pk):
+        comp, unidade, erro_resposta = _contexto_componente(request, pk)
+        if erro_resposta:
+            return erro_resposta
+        try:
+            pedido = services.solicitar_turma_componente(
+                comp, unidade, request.POST.get('justificativa', ''), request.user
+            )
+        except services.AlocacaoError as erro:
+            return _resposta_erro(request, erro)
+        return _resposta_ok(
+            request,
+            f'Pedido da {pedido.quantidade_turmas}ª turma de {comp.nome_disciplina} enviado à DESUP. '
+            'A turma será aberta quando a DESUP aprovar.',
+            {'reload': True, 'solicitado': True},
+        )
+
+
 class QuantidadeTurmasComponenteView(LoginRequiredMixin, PerfilRequiredMixin, View):
     """Grava a quantidade de turmas ofertadas do componente (somente números)."""
     allowed_profiles = ['DESUP', 'COORDENADOR_UNIDADE']
@@ -774,7 +814,7 @@ class QuantidadeTurmasComponenteView(LoginRequiredMixin, PerfilRequiredMixin, Vi
             return erro_resposta
         try:
             msg, quantidade = services.definir_quantidade_turmas(
-                comp, unidade, request.POST.get('quantidade_turmas')
+                comp, unidade, request.POST.get('quantidade_turmas'), usuario=request.user
             )
         except services.AlocacaoError as erro:
             return _resposta_erro(request, erro)

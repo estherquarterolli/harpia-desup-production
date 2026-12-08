@@ -161,3 +161,60 @@ class DecisaoDaDesupTests(BaseAberturaTurma):
         resp = self.client.get(reverse('core:solicitacao_professor_list'), {'tipo': 'TURMA'})
         self.assertContains(resp, 'Nova turma: 1º Ano — MC-AI')
         self.assertContains(resp, 'Abertura de turma adicional')
+
+
+class TurmaPorComponenteTests(TestCase):
+    """Ensino superior (e demais matrizes sem regente): 2ª turma do componente só com a DESUP."""
+
+    def setUp(self):
+        self.unidade = Unidade.objects.create(nome='Instituto Superior', sigla='ISU')
+        curso = Course.objects.create(nome='Pedagogia', sigla='PED', modalidade=niveis.SUPERIOR)
+        CourseUnit.objects.create(curso=curso, unidade=self.unidade)
+        self.matriz = CurriculumMatrix.objects.create(
+            curso=curso, nome='MC-PED', turno='N', is_vigente=True, is_rascunho=False,
+        )
+        self.matriz.unidades.add(self.unidade)
+        cc = CurricularComponent.objects.create(nome='Didática', carga_horaria_padrao=60)
+        self.comp = MatrixComponent.objects.create(
+            matriz=self.matriz, componente_curricular=cc, periodo='1', carga_horaria=60,
+        )
+        User = get_user_model()
+        self.coord = User.objects.create_user(
+            'coord@isu.local', 'senha-teste-123', perfil='COORDENADOR_UNIDADE', unidade=self.unidade,
+            dados_submetidos=True, forcar_troca_senha=False,
+        )
+        self.desup = User.objects.create_user(
+            'desup@isu.local', 'senha-teste-123', perfil='DESUP',
+            dados_submetidos=True, forcar_troca_senha=False,
+        )
+        services.definir_escolha(self.comp, self.unidade, services.SEM_PROFESSOR, None, usuario=self.coord)
+
+    def linhas(self):
+        return self.comp.alocacoes_turma_docente.count()
+
+    def test_unidade_nao_abre_segunda_turma_sozinha(self):
+        with self.assertRaises(services.AlocacaoError) as ctx:
+            services.definir_escolha(
+                self.comp, self.unidade, services.SEM_PROFESSOR, services.NOVA_LINHA, usuario=self.coord
+            )
+        self.assertTrue(ctx.exception.requer_autorizacao)
+        self.assertEqual(self.linhas(), 1)
+
+    def test_pedido_aprovado_abre_a_turma(self):
+        pedido = services.solicitar_turma_componente(self.comp, self.unidade, 'Turma lotada.', self.coord)
+        self.assertEqual(pedido.quantidade_turmas, 2)
+        request = RequestFactory().post('/')
+        request.user = self.desup
+        decidir_solicitacao_professor_externo(
+            request=request, solicitacao_id=pedido.pk, decisao=Solicitacao.StatusChoices.APROVADA,
+        )
+        self.assertEqual(self.linhas(), 2)
+        self.comp.refresh_from_db()
+        self.assertEqual(self.comp.quantidade_turmas, 2)
+        self.assertEqual(services.limite_turmas_componente(self.comp, self.unidade), 2)
+
+    def test_desup_abre_turma_extra_direto(self):
+        services.definir_escolha(
+            self.comp, self.unidade, services.SEM_PROFESSOR, services.NOVA_LINHA, usuario=self.desup
+        )
+        self.assertEqual(self.linhas(), 2)

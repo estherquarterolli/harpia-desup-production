@@ -22,10 +22,12 @@ MAX_TURMAS = 20
 class AlocacaoError(Exception):
     """Erro de regra de negócio, com o status HTTP a devolver."""
 
-    def __init__(self, message, status=400):
+    def __init__(self, message, status=400, requer_autorizacao=False):
         super().__init__(message)
         self.message = message
         self.status = status
+        # True quando a operação depende de autorização da DESUP (turma adicional).
+        self.requer_autorizacao = requer_autorizacao
 
 
 def professores_autorizados_unidade_qs(unidade_id):
@@ -225,6 +227,14 @@ def definir_escolha(componente, unidade, valor, linha_id=None, usuario=None):
             raise AlocacaoError('Professor não encontrado.', status=404)
 
     if linha_id == NOVA_LINHA:
+        # Cada linha é uma turma do componente: a partir da segunda, só com a DESUP.
+        if eh_unidade(usuario) and linhas.count() >= limite_turmas_componente(componente, unidade):
+            raise AlocacaoError(
+                f'{nome} já tem {linhas.count()} turma(s). '
+                'Para abrir outra, peça autorização à DESUP.',
+                status=409,
+                requer_autorizacao=True,
+            )
         linha = AlocacaoTurmaDocente(
             alocacao_curricular=alocacao,
             componente_matriz=componente,
@@ -295,7 +305,7 @@ def remover_linha(componente, unidade, linha_id):
 
 
 @transaction.atomic
-def definir_quantidade_turmas(componente, unidade, quantidade):
+def definir_quantidade_turmas(componente, unidade, quantidade, usuario=None):
     """Valida e grava a quantidade de turmas; devolve (mensagem, quantidade)."""
     texto = str(quantidade or '').strip()
     if not texto.isascii() or not texto.isdigit():
@@ -303,6 +313,10 @@ def definir_quantidade_turmas(componente, unidade, quantidade):
     numero = int(texto)
     if not 1 <= numero <= MAX_TURMAS:
         raise AlocacaoError(f'A quantidade de turmas deve estar entre 1 e {MAX_TURMAS}.', status=400)
+    if eh_unidade(usuario) and numero > limite_turmas_componente(componente, unidade):
+        raise AlocacaoError(
+            'Turma adicional só com autorização da DESUP.', status=409, requer_autorizacao=True,
+        )
 
     componente.quantidade_turmas = numero
     componente.save(update_fields=['quantidade_turmas'])
@@ -633,11 +647,73 @@ def pedidos_turma_pendentes(matriz, unidade, semestre=None):
     )
 
 
+def eh_unidade(usuario):
+    """Quem está agindo é a unidade (coordenador), e não a DESUP/superusuário."""
+    return (
+        usuario is not None
+        and not usuario.is_superuser
+        and getattr(usuario, 'perfil', '') != 'DESUP'
+    )
+
+
 def abertura_exige_autorizacao(matriz, unidade, etapa, usuario):
     """True quando a turma pedida seria a 2ª (ou mais) da etapa e quem pede é a unidade."""
-    if usuario is not None and (usuario.is_superuser or getattr(usuario, 'perfil', '') == 'DESUP'):
+    if not eh_unidade(usuario):
         return False
     return turmas_por_etapa(matriz, unidade).get(etapa, 0) >= 1
+
+
+def limite_turmas_componente(componente, unidade, semestre=None):
+    """Quantas turmas a unidade pode ter no componente sem um novo pedido à DESUP.
+
+    Uma turma sempre; mais do que isso, só o que a DESUP aprovou (ou o que já
+    existia antes desta regra, para não travar alocações antigas).
+    """
+    from django.db.models import Max
+    from apps.core.models import SolicitacaoProfessorExterno as Solicitacao
+
+    semestre = semestre or semestre_atual()
+    aprovada = Solicitacao.objects.filter(
+        tipo=Solicitacao.TipoChoices.TURMA,
+        status=Solicitacao.StatusChoices.APROVADA,
+        componente=componente,
+        unidade_solicitante=unidade,
+        semestre=semestre,
+    ).aggregate(n=Max('quantidade_turmas'))['n'] or 0
+    alocacao = buscar_alocacao_curricular(componente, unidade)
+    existentes = _linhas(componente, alocacao).count() if alocacao is not None else 0
+    return max(1, aprovada, existentes)
+
+
+def turmas_aprovadas_por_componente(unidade, componente_ids, semestre=None):
+    """{componente_id: maior quantidade de turmas aprovada pela DESUP} no semestre."""
+    from django.db.models import Max
+    from apps.core.models import SolicitacaoProfessorExterno as Solicitacao
+
+    return dict(
+        Solicitacao.objects.filter(
+            tipo=Solicitacao.TipoChoices.TURMA,
+            status=Solicitacao.StatusChoices.APROVADA,
+            componente_id__in=list(componente_ids),
+            unidade_solicitante=unidade,
+            semestre=semestre or semestre_atual(),
+        ).values('componente_id').annotate(n=Max('quantidade_turmas')).values_list('componente_id', 'n')
+    )
+
+
+def componentes_com_pedido_pendente(unidade, componente_ids, semestre=None):
+    """Ids dos componentes com pedido de turma adicional aguardando a DESUP."""
+    from apps.core.models import SolicitacaoProfessorExterno as Solicitacao
+
+    return set(
+        Solicitacao.objects.filter(
+            tipo=Solicitacao.TipoChoices.TURMA,
+            status=Solicitacao.StatusChoices.PENDENTE,
+            componente_id__in=list(componente_ids),
+            unidade_solicitante=unidade,
+            semestre=semestre or semestre_atual(),
+        ).values_list('componente_id', flat=True)
+    )
 
 
 def etapas_para_abertura(matriz, unidade, usuario):
@@ -700,9 +776,71 @@ def solicitar_abertura_turma(matriz, unidade, etapa, justificativa, usuario):
     return solicitacao
 
 
-def aprovar_abertura_turma(solicitacao, usuario):
-    """Cria a turma autorizada pela DESUP (chamado dentro da decisão da solicitação)."""
-    turma, _msg = criar_turma_cap(
-        solicitacao.matriz, solicitacao.unidade_solicitante, solicitacao.etapa, usuario=usuario
+@transaction.atomic
+def solicitar_turma_componente(componente, unidade, justificativa, usuario):
+    """Pede à DESUP mais uma turma de um componente (ensino superior, anos finais…)."""
+    from django.urls import reverse
+    from apps.core.models import Notificacao, SolicitacaoProfessorExterno as Solicitacao
+
+    justificativa = (justificativa or '').strip()
+    if not justificativa:
+        raise AlocacaoError('Explique à DESUP por que a nova turma é necessária.', status=400)
+    if unidade is None or not componente.matriz.unidades.filter(pk=unidade.pk).exists():
+        raise AlocacaoError('A unidade não oferece esta matriz.', status=400)
+    semestre = semestre_atual()
+    if componente.pk in componentes_com_pedido_pendente(unidade, [componente.pk], semestre):
+        raise AlocacaoError(
+            f'Já existe um pedido de nova turma de {componente.nome_disciplina} aguardando a DESUP.',
+            status=400,
+        )
+    alocacao = buscar_alocacao_curricular(componente, unidade)
+    existentes = _linhas(componente, alocacao).count() if alocacao is not None else 0
+    pedida = max(existentes, 1) + 1
+    if pedida > MAX_TURMAS:
+        raise AlocacaoError(f'O limite é de {MAX_TURMAS} turmas por componente.', status=400)
+    solicitacao = Solicitacao.objects.create(
+        tipo=Solicitacao.TipoChoices.TURMA,
+        unidade_solicitante=unidade,
+        matriz=componente.matriz,
+        componente=componente,
+        etapa=str(componente.periodo or ''),
+        quantidade_turmas=pedida,
+        semestre=semestre,
+        justificativa=justificativa,
+        solicitado_por=usuario,
     )
-    return turma
+    Notificacao.objects.create(
+        destinatario=None,
+        unidade_destino=None,
+        unidade_origem=unidade,
+        titulo=f'Pedido de nova turma - {unidade.sigla}',
+        mensagem=(
+            f'{unidade.sigla} pediu autorização para abrir a {pedida}ª turma de '
+            f'{componente.nome_disciplina} na matriz {componente.matriz.nome}.\n\n'
+            f'Justificativa: {justificativa}'
+        ),
+        url_acao=reverse('core:solicitacao_professor_list') + '?tipo=TURMA',
+    )
+    return solicitacao
+
+
+def aprovar_abertura_turma(solicitacao, usuario):
+    """Abre a turma autorizada pela DESUP; devolve o texto do que foi aberto.
+
+    CAP (etapa): cria a turma com os componentes da etapa. Componente: acrescenta
+    as linhas (turmas) que faltam, sem professor, para a unidade alocar o docente.
+    """
+    unidade = solicitacao.unidade_solicitante
+    if solicitacao.componente_id:
+        componente = solicitacao.componente
+        alocacao = obter_alocacao_curricular(componente, unidade)
+        atual = _linhas(componente, alocacao).count()
+        alvo = max(solicitacao.quantidade_turmas or atual + 1, atual)
+        for _ in range(alvo - atual):
+            definir_escolha(componente, unidade, SEM_PROFESSOR, NOVA_LINHA)
+        definir_quantidade_turmas(componente, unidade, alvo)
+        return f'{componente.nome_disciplina}: {alvo} turma(s), a nova sem professor'
+    turma, _msg = criar_turma_cap(
+        solicitacao.matriz, unidade, solicitacao.etapa, usuario=usuario
+    )
+    return turma.identificador

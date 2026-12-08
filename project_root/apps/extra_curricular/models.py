@@ -446,9 +446,21 @@ class LicencaDocente(models.Model):
         related_name="licencas",
         verbose_name="Pendência",
     )
+    class TipoLicencaChoices(models.TextChoices):
+        MEDICA = "MEDICA", "Licença médica"
+        SINDICAL = "SINDICAL", "Licença sindical"
+        OUTRA = "OUTRA", "Outra"
+
+    tipo_licenca = models.CharField(
+        max_length=10,
+        choices=TipoLicencaChoices.choices,
+        default=TipoLicencaChoices.OUTRA,
+        verbose_name="Tipo de licença",
+    )
     motivo_licenca = models.TextField(
-        verbose_name="Tipo / motivo da licença",
-        help_text="Ex.: licença-saúde, licença-maternidade, capacitação, afastamento para pós-graduação.",
+        blank=True,
+        verbose_name="Motivo / observação",
+        help_text="Obrigatório quando o tipo for \"Outra\" (ex.: capacitação, pós-graduação).",
     )
     data_inicio = models.DateField(verbose_name="Início da licença")
     data_fim = models.DateField(

@@ -775,7 +775,7 @@
     if (sujo) { e.preventDefault(); e.returnValue = ''; }
   });
   var h0 = (window.location.hash || '').replace('#', '');
-  if (h0) { h0.split('&').forEach(function (kv) { var p2 = kv.split('='); if (p2[0] === 'modo' && MODOS.some(function (m) { return m[0] === p2[1]; })) S.modo = p2[1]; if (p2[0] === 'plano' && P[decodeURIComponent(p2[1] || '')]) S.atual = decodeURIComponent(p2[1]); }); }
+  if (h0) { h0.split('&').forEach(function (kv) { var p2 = kv.split('='); if (p2[0] === 'plano' && P[decodeURIComponent(p2[1] || '')]) S.atual = decodeURIComponent(p2[1]); }); }
   render();
 })();
 </script>

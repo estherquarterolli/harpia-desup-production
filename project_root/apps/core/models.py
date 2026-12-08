@@ -602,6 +602,21 @@ class SolicitacaoProfessorExterno(models.Model):
         verbose_name="Etapa da turma",
         help_text="Usado nas solicitações de abertura de turma.",
     )
+    # Turma adicional de um componente (ensino superior, anos finais, médio…):
+    # a unidade pede a turma de número `quantidade_turmas` daquele componente.
+    componente = models.ForeignKey(
+        "courses.MatrixComponent",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="solicitacoes_turma",
+        verbose_name="Componente da turma",
+    )
+    quantidade_turmas = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="Quantidade de turmas pedida",
+    )
     semestre = models.CharField(
         max_length=6,
         validators=[
@@ -673,8 +688,10 @@ class SolicitacaoProfessorExterno(models.Model):
             erros["professor"] = "Informe o professor e a unidade de origem da cessão."
         if self.tipo == self.TipoChoices.CADASTRO and not self.professor_nome.strip():
             erros["professor_nome"] = "Informe o nome do professor a cadastrar."
-        if self.tipo == self.TipoChoices.TURMA and not (self.matriz_id and self.etapa.strip()):
-            erros["etapa"] = "Informe a matriz e a etapa da turma a abrir."
+        if self.tipo == self.TipoChoices.TURMA and not (
+            self.matriz_id and (self.etapa.strip() or self.componente_id)
+        ):
+            erros["etapa"] = "Informe a matriz e a etapa (ou o componente) da turma a abrir."
 
         if self.professor_id and self.unidade_origem_id:
             vinculado = (
@@ -704,11 +721,19 @@ class SolicitacaoProfessorExterno(models.Model):
 
     @property
     def descricao_turma(self):
-        """Ex.: "1º Ano — MC-AI" (só para solicitações de abertura de turma)."""
+        """Ex.: "1º Ano — MC-AI" ou "Cálculo I (1º Período), 2ª turma — MC-ADM"."""
         if not self.eh_turma:
             return ""
         matriz = self.matriz.nome if self.matriz_id else ""
-        return f"{self.etapa} — {matriz}" if matriz else self.etapa
+        if self.componente_id:
+            alvo = self.componente.nome_disciplina
+            if self.etapa:
+                alvo += f" ({self.etapa})"
+            if self.quantidade_turmas:
+                alvo += f", {self.quantidade_turmas}ª turma"
+        else:
+            alvo = self.etapa
+        return f"{alvo} — {matriz}" if matriz else alvo
 
     def __str__(self):
         if self.eh_turma:

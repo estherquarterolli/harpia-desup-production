@@ -260,12 +260,13 @@ ReducaoCargaHorariaFormSet = inlineformset_factory(
 class LicencaDocenteForm(forms.ModelForm):
     class Meta:
         model  = LicencaDocente
-        fields = ["motivo_licenca", "data_inicio", "data_fim", "horas_reduzidas"]
+        fields = ["tipo_licenca", "motivo_licenca", "data_inicio", "data_fim", "horas_reduzidas"]
         widgets = {
+            "tipo_licenca": forms.Select(attrs={"class": _INPUT}),
             "motivo_licenca": forms.Textarea(attrs={
                 "class": _TEXTAREA,
                 "rows": 2,
-                "placeholder": "Tipo e motivo da licença (ex.: licença-saúde, capacitação)...",
+                "placeholder": "Observação (obrigatória em \"Outra\": ex.: capacitação, pós-graduação)...",
             }),
             "data_inicio": forms.DateInput(attrs={"class": _INPUT, "type": "date"}, format="%Y-%m-%d"),
             "data_fim": forms.DateInput(attrs={"class": _INPUT, "type": "date"}, format="%Y-%m-%d"),
@@ -288,6 +289,11 @@ class LicencaDocenteForm(forms.ModelForm):
         inicio, fim = cleaned.get("data_inicio"), cleaned.get("data_fim")
         if inicio and fim and fim < inicio:
             self.add_error("data_fim", "O fim da licença não pode ser anterior ao início.")
+        if (
+            cleaned.get("tipo_licenca") == LicencaDocente.TipoLicencaChoices.OUTRA
+            and not (cleaned.get("motivo_licenca") or "").strip()
+        ):
+            self.add_error("motivo_licenca", "Descreva a licença quando o tipo for \"Outra\".")
         return cleaned
 
 
@@ -296,7 +302,7 @@ LicencaDocenteFormSet = inlineformset_factory(
     LicencaDocente,
     form=LicencaDocenteForm,
     formset=BasePendenciaFormSet,
-    fields=["motivo_licenca", "data_inicio", "data_fim", "horas_reduzidas"],
+    fields=["tipo_licenca", "motivo_licenca", "data_inicio", "data_fim", "horas_reduzidas"],
     extra=1,
     can_delete=True,
 )
