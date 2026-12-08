@@ -1,0 +1,2414 @@
+From 713b12fc6403dbf913e7ac0c7d7e6d9939c892e2 Mon Sep 17 00:00:00 2001
+From: Esther Quarterolli
+ <115496105+estherquarterolli@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 10:01:18 -0300
+Subject: [PATCH] =?UTF-8?q?v2=20CAP:=20submenu=20Aloca=C3=A7=C3=A3o,=20Pla?=
+ =?UTF-8?q?nejamento=20de=20hor=C3=A1rio=20e=20autoriza=C3=A7=C3=A3o=20da?=
+ =?UTF-8?q?=202=C2=AA=20turma?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Menu lateral: "Alocação" vira submenu com "Alocação Curricular" e
+  "Planejamento de horário" (nova lista de matrizes em versão grade de horário).
+- Alocação Curricular: cartões de matriz e cabeçalhos de eixo enxutos e com a
+  mesma altura; cabeçalho da matriz com voltar discreto antes do nome e
+  ações ("Planejamento de horário", "Salvar Alocações") ao lado.
+- Planejamento: só as abas Visão geral, Grade semanal e Docentes; visão geral
+  agrupada por ano/período (Finalizar/Reabrir no cartão); grade semanal com
+  grade, componentes e "Salvar rascunho"; voltar retorna à tela de origem.
+- CAP: a partir da 2ª turma de um ano, a unidade pede autorização à DESUP
+  (nova solicitação "Abertura de turma"); ao aprovar, a turma é criada.
+- Testes: abertura de turma, lista do planejamento; fixtures de ContractType
+  passam max_classes (campo obrigatório) para os testes voltarem a rodar.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018GeofrZwcRjn7DYX6qZqQG
+---
+ project_root/apps/allocations/services.py     | 108 +++++
+ .../apps/allocations/tests_abertura_turma.py  | 163 +++++++
+ project_root/apps/allocations/tests_cap.py    |   4 +-
+ project_root/apps/allocations/views.py        |  34 +-
+ .../0027_solicitacao_abertura_turma.py        |  52 ++
+ project_root/apps/core/models.py              |  43 +-
+ project_root/apps/core/services.py            |  41 +-
+ project_root/apps/core/views.py               |   2 +-
+ project_root/apps/horarios/services.py        |  99 ++++
+ project_root/apps/horarios/tests.py           |  70 ++-
+ project_root/apps/horarios/urls.py            |   1 +
+ project_root/apps/horarios/views.py           |  42 ++
+ project_root/static/css/dashboard.css         |  12 +
+ .../allocations/alloc_curricular.html         | 370 +++++++++------
+ project_root/templates/base.html              |  26 +-
+ .../prioridade1/solicitacoes_professor.html   |  15 +-
+ project_root/templates/horarios/lista.html    | 165 +++++++
+ .../templates/horarios/planejamento.html      | 443 +++++-------------
+ 18 files changed, 1200 insertions(+), 490 deletions(-)
+ create mode 100644 project_root/apps/allocations/tests_abertura_turma.py
+ create mode 100644 project_root/apps/core/migrations/0027_solicitacao_abertura_turma.py
+ create mode 100644 project_root/templates/horarios/lista.html
+
+diff --git a/project_root/apps/allocations/services.py b/project_root/apps/allocations/services.py
+index 5a0cbcd..c0a00e7 100644
+--- a/project_root/apps/allocations/services.py
++++ b/project_root/apps/allocations/services.py
+@@ -598,3 +598,111 @@ def turmas_cap_da_matriz(matriz, unidade):
+         )
+         .order_by('etapa', 'identificador')
+     )
++
++
++# ---------------------------------------------------------------- abertura de turma
++# A primeira turma de cada etapa do CAP é aberta pela unidade. A partir da
++# segunda, a unidade pede autorização à DESUP pelo canal de Solicitações; ao
++# aprovar, a própria DESUP cria a turma (`aprovar_abertura_turma`).
++
++
++def turmas_por_etapa(matriz, unidade, semestre=None):
++    """{etapa: quantidade de turmas} da matriz na unidade, no semestre."""
++    from django.db.models import Count
++    from apps.courses.models import ClassGroup
++
++    return dict(
++        ClassGroup.objects.filter(
++            matriz_curricular=matriz, unidade=unidade, ano_semestre=semestre or semestre_atual(),
++        ).values_list('etapa').annotate(n=Count('pk')).values_list('etapa', 'n')
++    )
++
++
++def pedidos_turma_pendentes(matriz, unidade, semestre=None):
++    """Etapas com pedido de abertura de turma aguardando a DESUP."""
++    from apps.core.models import SolicitacaoProfessorExterno as Solicitacao
++
++    return set(
++        Solicitacao.objects.filter(
++            tipo=Solicitacao.TipoChoices.TURMA,
++            status=Solicitacao.StatusChoices.PENDENTE,
++            matriz=matriz,
++            unidade_solicitante=unidade,
++            semestre=semestre or semestre_atual(),
++        ).values_list('etapa', flat=True)
++    )
++
++
++def abertura_exige_autorizacao(matriz, unidade, etapa, usuario):
++    """True quando a turma pedida seria a 2ª (ou mais) da etapa e quem pede é a unidade."""
++    if usuario is not None and (usuario.is_superuser or getattr(usuario, 'perfil', '') == 'DESUP'):
++        return False
++    return turmas_por_etapa(matriz, unidade).get(etapa, 0) >= 1
++
++
++def etapas_para_abertura(matriz, unidade, usuario):
++    """Botões "Adicionar turma": estado de cada etapa para a tela de alocação."""
++    contagem = turmas_por_etapa(matriz, unidade)
++    pendentes = pedidos_turma_pendentes(matriz, unidade)
++    desup = usuario is not None and (usuario.is_superuser or getattr(usuario, 'perfil', '') == 'DESUP')
++    itens = []
++    for etapa in etapas_da_matriz(matriz):
++        qtd = contagem.get(etapa, 0)
++        itens.append({
++            'etapa': etapa,
++            'turmas': qtd,
++            'pendente': etapa in pendentes,
++            'requer_autorizacao': not desup and qtd >= 1,
++        })
++    return itens
++
++
++@transaction.atomic
++def solicitar_abertura_turma(matriz, unidade, etapa, justificativa, usuario):
++    """Registra o pedido de turma adicional no canal de Solicitações da DESUP."""
++    from django.urls import reverse
++    from apps.core.models import Notificacao, SolicitacaoProfessorExterno as Solicitacao
++
++    justificativa = (justificativa or '').strip()
++    if not justificativa:
++        raise AlocacaoError('Explique à DESUP por que a nova turma é necessária.', status=400)
++    if unidade is None or not matriz.unidades.filter(pk=unidade.pk).exists():
++        raise AlocacaoError('A unidade não oferece esta matriz.', status=400)
++    if etapa not in etapas_da_matriz(matriz):
++        raise AlocacaoError('Etapa inexistente nesta matriz.', status=400)
++    semestre = semestre_atual()
++    if etapa in pedidos_turma_pendentes(matriz, unidade, semestre):
++        raise AlocacaoError(
++            f'Já existe um pedido de nova turma de {etapa} aguardando a DESUP.', status=400
++        )
++    existentes = turmas_por_etapa(matriz, unidade, semestre).get(etapa, 0)
++    solicitacao = Solicitacao.objects.create(
++        tipo=Solicitacao.TipoChoices.TURMA,
++        unidade_solicitante=unidade,
++        matriz=matriz,
++        etapa=etapa,
++        semestre=semestre,
++        justificativa=justificativa,
++        solicitado_por=usuario,
++    )
++    Notificacao.objects.create(
++        destinatario=None,
++        unidade_destino=None,
++        unidade_origem=unidade,
++        titulo=f'Pedido de nova turma - {unidade.sigla}',
++        mensagem=(
++            f'{unidade.sigla} pediu autorização para abrir mais uma turma de {etapa} '
++            f'na matriz {matriz.nome} (já tem {existentes} turma(s) nesta etapa).\n\n'
++            f'Justificativa: {justificativa}'
++        ),
++        url_acao=reverse('core:solicitacao_professor_list') + '?tipo=TURMA',
++    )
++    return solicitacao
++
++
++def aprovar_abertura_turma(solicitacao, usuario):
++    """Cria a turma autorizada pela DESUP (chamado dentro da decisão da solicitação)."""
++    turma, _msg = criar_turma_cap(
++        solicitacao.matriz, solicitacao.unidade_solicitante, solicitacao.etapa, usuario=usuario
++    )
++    return turma
+diff --git a/project_root/apps/allocations/tests_abertura_turma.py b/project_root/apps/allocations/tests_abertura_turma.py
+new file mode 100644
+index 0000000..4e919c0
+--- /dev/null
++++ b/project_root/apps/allocations/tests_abertura_turma.py
+@@ -0,0 +1,163 @@
++"""CAP — a partir da 2ª turma de uma etapa, a unidade pede autorização à DESUP.
++
++Executar com: python manage.py test apps.allocations.tests_abertura_turma
++"""
++from datetime import timedelta
++
++from django.contrib.auth import get_user_model
++from django.core.exceptions import ValidationError
++from django.test import RequestFactory, TestCase
++from django.urls import reverse
++from django.utils import timezone
++
++from apps.allocations import services
++from apps.core.models import JanelaEntrega, Notificacao, SolicitacaoProfessorExterno as Solicitacao
++from apps.core.services import decidir_solicitacao_professor_externo
++from apps.courses import niveis
++from apps.courses.models import (
++    ClassGroup, Course, CourseUnit, CurricularComponent, CurriculumMatrix, MatrixComponent,
++)
++from apps.core.models import Unidade
++
++
++class BaseAberturaTurma(TestCase):
++    def setUp(self):
++        self.unidade = Unidade.objects.create(nome='Instituto CAP', sigla='ISX', oferece_cap=True)
++        curso = Course.objects.create(nome='Anos Iniciais', sigla='AI', modalidade=niveis.FUND_INICIAIS)
++        CourseUnit.objects.create(curso=curso, unidade=self.unidade)
++        self.matriz = CurriculumMatrix.objects.create(
++            curso=curso, nome='MC-AI', turno='M', is_vigente=True, is_rascunho=False,
++        )
++        self.matriz.unidades.add(self.unidade)
++        for nome, ch in (('Língua Portuguesa', 400), ('Matemática', 400)):
++            cc = CurricularComponent.objects.create(nome=nome, carga_horaria_padrao=ch)
++            MatrixComponent.objects.create(
++                matriz=self.matriz, componente_curricular=cc, periodo='1º Ano', carga_horaria=ch,
++                na_regencia=True,
++            )
++        hoje = timezone.now().date()
++        JanelaEntrega.objects.create(
++            semestre=services.semestre_atual(), data_inicio=hoje - timedelta(days=1),
++            data_fim=hoje + timedelta(days=5), status=JanelaEntrega.StatusChoices.ABERTO,
++        )
++        User = get_user_model()
++        self.coord = User.objects.create_user(
++            'coord@cap.local', 'senha-teste-123', perfil='COORDENADOR_UNIDADE', unidade=self.unidade,
++            dados_submetidos=True, forcar_troca_senha=False,
++        )
++        self.desup = User.objects.create_user(
++            'desup@cap.local', 'senha-teste-123', perfil='DESUP',
++            dados_submetidos=True, forcar_troca_senha=False,
++        )
++        self.url = reverse('criar_turma_cap', args=[self.matriz.pk])
++
++    def post(self, **dados):
++        return self.client.post(
++            self.url, {'etapa': '1º Ano', **dados},
++            HTTP_X_REQUESTED_WITH='XMLHttpRequest', HTTP_ACCEPT='application/json',
++        )
++
++    def turmas(self):
++        return ClassGroup.objects.filter(matriz_curricular=self.matriz, unidade=self.unidade).count()
++
++
++class PedidoDaUnidadeTests(BaseAberturaTurma):
++    def setUp(self):
++        super().setUp()
++        self.client.force_login(self.coord)
++
++    def test_primeira_turma_e_aberta_direto(self):
++        resp = self.post()
++        self.assertEqual(resp.status_code, 200)
++        self.assertEqual(self.turmas(), 1)
++        self.assertFalse(Solicitacao.objects.exists())
++
++    def test_segunda_turma_sem_justificativa_pede_autorizacao(self):
++        self.post()
++        resp = self.post()
++        self.assertEqual(resp.status_code, 409)
++        self.assertTrue(resp.json()['requer_autorizacao'])
++        self.assertEqual(self.turmas(), 1)
++        self.assertFalse(Solicitacao.objects.exists())
++
++    def test_segunda_turma_vira_solicitacao_para_a_desup(self):
++        self.post()
++        resp = self.post(justificativa='38 alunos matriculados.')
++        self.assertEqual(resp.status_code, 200)
++        self.assertTrue(resp.json()['solicitado'])
++        self.assertEqual(self.turmas(), 1)  # a turma só abre quando a DESUP aprovar
++        pedido = Solicitacao.objects.get()
++        self.assertEqual(pedido.tipo, Solicitacao.TipoChoices.TURMA)
++        self.assertEqual((pedido.matriz, pedido.etapa), (self.matriz, '1º Ano'))
++        self.assertEqual(pedido.status, Solicitacao.StatusChoices.PENDENTE)
++        # A DESUP é avisada (notificação sem destinatário nem unidade de destino).
++        self.assertTrue(Notificacao.objects.filter(
++            unidade_destino__isnull=True, destinatario__isnull=True, titulo__startswith='Pedido de nova turma',
++        ).exists())
++
++    def test_nao_duplica_pedido_pendente(self):
++        self.post()
++        self.post(justificativa='Primeiro pedido.')
++        resp = self.post(justificativa='Segundo pedido.')
++        self.assertEqual(resp.status_code, 400)
++        self.assertEqual(Solicitacao.objects.count(), 1)
++
++    def test_tela_marca_etapa_que_precisa_de_autorizacao(self):
++        self.post()
++        resp = self.client.get(reverse('alloc_curricular'), {'matriz_id': self.matriz.pk})
++        self.assertContains(resp, 'data-requer-autorizacao="true"')
++        self.post(justificativa='Mais alunos.')
++        resp = self.client.get(reverse('alloc_curricular'), {'matriz_id': self.matriz.pk})
++        self.assertContains(resp, 'Aguardando DESUP')
++
++
++class DecisaoDaDesupTests(BaseAberturaTurma):
++    def setUp(self):
++        super().setUp()
++        services.criar_turma_cap(self.matriz, self.unidade, '1º Ano')
++        self.pedido = services.solicitar_abertura_turma(
++            self.matriz, self.unidade, '1º Ano', 'Turma lotada.', self.coord
++        )
++
++    def decidir(self, decisao, motivo=''):
++        request = RequestFactory().post('/')
++        request.user = self.desup
++        return decidir_solicitacao_professor_externo(
++            request=request, solicitacao_id=self.pedido.pk, decisao=decisao, motivo=motivo,
++        )
++
++    def test_aprovar_cria_a_turma_e_avisa_a_unidade(self):
++        self.decidir(Solicitacao.StatusChoices.APROVADA)
++        self.assertEqual(self.turmas(), 2)
++        self.assertTrue(ClassGroup.objects.filter(identificador='ISX 1º Ano B').exists())
++        aviso = Notificacao.objects.filter(unidade_destino=self.unidade).latest('pk')
++        self.assertIn('ISX 1º Ano B', aviso.mensagem)
++
++    def test_recusar_nao_cria_turma(self):
++        self.decidir(Solicitacao.StatusChoices.RECUSADA, 'Sem sala disponível.')
++        self.assertEqual(self.turmas(), 1)
++        self.pedido.refresh_from_db()
++        self.assertEqual(self.pedido.status, Solicitacao.StatusChoices.RECUSADA)
++
++    def test_falha_ao_abrir_turma_desfaz_a_aprovacao(self):
++        # A matriz deixa de ser de turma com professor único: a turma não pode ser aberta.
++        Course.objects.filter(pk=self.matriz.curso_id).update(modalidade=niveis.SUPERIOR)
++        with self.assertRaises(ValidationError):
++            self.decidir(Solicitacao.StatusChoices.APROVADA)
++        self.pedido.refresh_from_db()
++        self.assertEqual(self.pedido.status, Solicitacao.StatusChoices.PENDENTE)
++
++    def test_desup_abre_turma_extra_direto(self):
++        self.client.force_login(self.desup)
++        resp = self.client.post(
++            self.url, {'etapa': '1º Ano', 'unidade_id': self.unidade.pk},
++            HTTP_X_REQUESTED_WITH='XMLHttpRequest', HTTP_ACCEPT='application/json',
++        )
++        self.assertEqual(resp.status_code, 200)
++        self.assertEqual(self.turmas(), 2)
++
++    def test_lista_da_desup_mostra_o_pedido_de_turma(self):
++        self.client.force_login(self.desup)
++        resp = self.client.get(reverse('core:solicitacao_professor_list'), {'tipo': 'TURMA'})
++        self.assertContains(resp, 'Nova turma: 1º Ano — MC-AI')
++        self.assertContains(resp, 'Abertura de turma adicional')
+diff --git a/project_root/apps/allocations/tests_cap.py b/project_root/apps/allocations/tests_cap.py
+index 6fc53ff..a781829 100644
+--- a/project_root/apps/allocations/tests_cap.py
++++ b/project_root/apps/allocations/tests_cap.py
+@@ -28,7 +28,9 @@ class BaseCap(TestCase):
+             curso=self.curso, nome='MC-AI', turno='M', is_vigente=True, is_rascunho=False,
+         )
+         self.matriz.unidades.add(self.unidade)
+-        self.contrato = ContractType.objects.create(nome='Efetivo 40h', max_class_hours=20, max_total_hours=40)
++        self.contrato = ContractType.objects.create(
++            nome='Efetivo 40h', max_class_hours=20, max_total_hours=40, max_classes=0,
++        )
+ 
+     def componente(self, nome, ch, periodo='1º Ano', na_regencia=True, area=''):
+         cc = CurricularComponent.objects.create(nome=nome, carga_horaria_padrao=ch)
+diff --git a/project_root/apps/allocations/views.py b/project_root/apps/allocations/views.py
+index e9ef6ec..140c42f 100644
+--- a/project_root/apps/allocations/views.py
++++ b/project_root/apps/allocations/views.py
+@@ -264,6 +264,10 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
+             }
+             if turma_unica:
+                 entrada['etapas'] = services.etapas_da_matriz(matriz_selecionada)
++                entrada['etapas_abertura'] = (
++                    services.etapas_para_abertura(matriz_selecionada, unidade_selecionada, user)
++                    if unidade_selecionada is not None else []
++                )
+                 entrada['turmas'] = [
+                     _linha_turma(turma, cargos_diretivos, outras_unidades) for turma in turmas
+                 ]
+@@ -364,6 +368,10 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
+                     'ha_alocada': ha_alocada,
+                     'ch_total': ch_total,
+                     'percentual': percentual,
++                    # O cartão mostra o andamento por componente (com docente / ofertados).
++                    'percentual_componentes': _percentual_componentes(
++                        qtd_preenchidos, qtd_ofertados, qtd_pendentes
++                    ),
+                     'completa': qtd_total > 0 and qtd_pendentes == 0,
+                     # CAP: "Tempos/sem" no lugar de "HA/sem" e quadro de turmas/regentes.
+                     'cap': regras.cap,
+@@ -649,9 +657,33 @@ class CriarTurmaCapView(LoginRequiredMixin, PerfilRequiredMixin, View):
+         erro_janela = _checar_janela(request, unidade, f'turma — {matriz.nome}')
+         if erro_janela:
+             return erro_janela
++        etapa = request.POST.get('etapa', '')
++        # A partir da 2ª turma da etapa, a unidade pede autorização à DESUP.
++        if services.abertura_exige_autorizacao(matriz, unidade, etapa, request.user):
++            justificativa = request.POST.get('justificativa', '').strip()
++            if not justificativa:
++                return JsonResponse({
++                    'ok': False,
++                    'requer_autorizacao': True,
++                    'message': (
++                        f'Já existe turma de {etapa}. Para abrir outra, peça autorização à DESUP.'
++                    ),
++                }, status=409)
++            try:
++                services.solicitar_abertura_turma(
++                    matriz, unidade, etapa, justificativa, request.user
++                )
++            except services.AlocacaoError as erro:
++                return _resposta_erro(request, erro)
++            return _resposta_ok(
++                request,
++                f'Pedido de nova turma de {etapa} enviado à DESUP. '
++                'A turma será aberta quando a DESUP aprovar.',
++                {'reload': True, 'solicitado': True},
++            )
+         try:
+             _turma, msg = services.criar_turma_cap(
+-                matriz, unidade, request.POST.get('etapa', ''), usuario=request.user
++                matriz, unidade, etapa, usuario=request.user
+             )
+         except services.AlocacaoError as erro:
+             return _resposta_erro(request, erro)
+diff --git a/project_root/apps/core/migrations/0027_solicitacao_abertura_turma.py b/project_root/apps/core/migrations/0027_solicitacao_abertura_turma.py
+new file mode 100644
+index 0000000..81bbd67
+--- /dev/null
++++ b/project_root/apps/core/migrations/0027_solicitacao_abertura_turma.py
+@@ -0,0 +1,52 @@
++# Generated by Django 6.0.3 on 2026-12-08 12:34
++
++import django.db.models.deletion
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("core", "0026_tipocargodiretivo_segmento"),
++        ("courses", "0012_cap_modalidade_turma_regencia"),
++    ]
++
++    operations = [
++        migrations.AddField(
++            model_name="solicitacaoprofessorexterno",
++            name="etapa",
++            field=models.CharField(
++                blank=True,
++                help_text="Usado nas solicitações de abertura de turma.",
++                max_length=50,
++                verbose_name="Etapa da turma",
++            ),
++        ),
++        migrations.AddField(
++            model_name="solicitacaoprofessorexterno",
++            name="matriz",
++            field=models.ForeignKey(
++                blank=True,
++                null=True,
++                on_delete=django.db.models.deletion.CASCADE,
++                related_name="solicitacoes_turma",
++                to="courses.curriculummatrix",
++                verbose_name="Matriz da turma",
++            ),
++        ),
++        migrations.AlterField(
++            model_name="solicitacaoprofessorexterno",
++            name="tipo",
++            field=models.CharField(
++                choices=[
++                    ("CESSAO", "Cessão de professor"),
++                    ("CADASTRO", "Cadastro de professor"),
++                    ("TURMA", "Abertura de turma"),
++                ],
++                db_index=True,
++                default="CESSAO",
++                max_length=10,
++                verbose_name="Tipo",
++            ),
++        ),
++    ]
+diff --git a/project_root/apps/core/models.py b/project_root/apps/core/models.py
+index 30c1392..4f02db8 100644
+--- a/project_root/apps/core/models.py
++++ b/project_root/apps/core/models.py
+@@ -512,7 +512,8 @@ class AtividadeEstagioSupervisao(models.Model):
+ 
+ 
+ class SolicitacaoProfessorExterno(models.Model):
+-    """Solicitação à DESUP: cessão de professor de outra unidade ou cadastro de professor novo."""
++    """Solicitação à DESUP: cessão de professor, cadastro de professor novo ou
++    abertura de turma adicional (a partir da segunda turma de uma etapa do CAP)."""
+ 
+     class StatusChoices(models.TextChoices):
+         PENDENTE = "PENDENTE", "Pendente"
+@@ -523,6 +524,7 @@ class SolicitacaoProfessorExterno(models.Model):
+     class TipoChoices(models.TextChoices):
+         CESSAO = "CESSAO", "Cessão de professor"
+         CADASTRO = "CADASTRO", "Cadastro de professor"
++        TURMA = "TURMA", "Abertura de turma"
+ 
+     tipo = models.CharField(
+         max_length=10,
+@@ -584,6 +586,22 @@ class SolicitacaoProfessorExterno(models.Model):
+         blank=True,
+         verbose_name="Observações do cadastro",
+     )
++    # Abertura de turma: matriz e etapa (ano) da turma pedida. Ao aprovar, a
++    # DESUP cria a turma na unidade solicitante.
++    matriz = models.ForeignKey(
++        "courses.CurriculumMatrix",
++        on_delete=models.CASCADE,
++        null=True,
++        blank=True,
++        related_name="solicitacoes_turma",
++        verbose_name="Matriz da turma",
++    )
++    etapa = models.CharField(
++        max_length=50,
++        blank=True,
++        verbose_name="Etapa da turma",
++        help_text="Usado nas solicitações de abertura de turma.",
++    )
+     semestre = models.CharField(
+         max_length=6,
+         validators=[
+@@ -655,6 +673,8 @@ class SolicitacaoProfessorExterno(models.Model):
+             erros["professor"] = "Informe o professor e a unidade de origem da cessão."
+         if self.tipo == self.TipoChoices.CADASTRO and not self.professor_nome.strip():
+             erros["professor_nome"] = "Informe o nome do professor a cadastrar."
++        if self.tipo == self.TipoChoices.TURMA and not (self.matriz_id and self.etapa.strip()):
++            erros["etapa"] = "Informe a matriz e a etapa da turma a abrir."
+ 
+         if self.professor_id and self.unidade_origem_id:
+             vinculado = (
+@@ -671,7 +691,28 @@ class SolicitacaoProfessorExterno(models.Model):
+     def nome_professor(self):
+         return self.professor.nome if self.professor_id else " ".join((self.professor_nome or "").split()).title()
+ 
++    @property
++    def titulo_exibicao(self):
++        """Nome do professor ou, no pedido de turma, a turma pedida (listas da DESUP)."""
++        if self.eh_turma:
++            return f"Nova turma: {self.descricao_turma}"
++        return self.nome_professor
++
++    @property
++    def eh_turma(self):
++        return self.tipo == self.TipoChoices.TURMA
++
++    @property
++    def descricao_turma(self):
++        """Ex.: "1º Ano — MC-AI" (só para solicitações de abertura de turma)."""
++        if not self.eh_turma:
++            return ""
++        matriz = self.matriz.nome if self.matriz_id else ""
++        return f"{self.etapa} — {matriz}" if matriz else self.etapa
++
+     def __str__(self):
++        if self.eh_turma:
++            return f"Abertura de turma {self.descricao_turma} para {self.unidade_solicitante.sigla}"
+         if self.unidade_origem_id:
+             return f"{self.nome_professor}: {self.unidade_origem.sigla} -> {self.unidade_solicitante.sigla}"
+         return f"{self.nome_professor}: cadastro para {self.unidade_solicitante.sigla}"
+diff --git a/project_root/apps/core/services.py b/project_root/apps/core/services.py
+index 1f688e3..b515af3 100644
+--- a/project_root/apps/core/services.py
++++ b/project_root/apps/core/services.py
+@@ -344,18 +344,42 @@ def decidir_solicitacao_professor_externo(*, request, solicitacao_id, decisao, m
+     ):
+         solicitacao.professor.unidades.add(solicitacao.unidade_solicitante)
+ 
++    # Abertura de turma aprovada: a turma é criada já na unidade solicitante.
++    turma_criada = None
++    if (
++        decisao == SolicitacaoProfessorExterno.StatusChoices.APROVADA
++        and solicitacao.tipo == SolicitacaoProfessorExterno.TipoChoices.TURMA
++    ):
++        from apps.allocations.services import AlocacaoError, aprovar_abertura_turma
++
++        try:
++            turma_criada = aprovar_abertura_turma(solicitacao, request.user)
++        except AlocacaoError as erro:
++            raise ValidationError(f"Não foi possível abrir a turma: {erro.message}") from erro
++
+     estado = solicitacao.get_status_display().lower()
+-    mensagem = (
+-        f"A solicitação ({solicitacao.get_tipo_display().lower()}) do professor {solicitacao.nome_professor} para a unidade "
+-        f"{solicitacao.unidade_solicitante.sigla} foi {estado} pela DESUP."
+-    )
++    if solicitacao.tipo == SolicitacaoProfessorExterno.TipoChoices.TURMA:
++        mensagem = (
++            f"O pedido de nova turma de {solicitacao.descricao_turma} para a unidade "
++            f"{solicitacao.unidade_solicitante.sigla} foi {estado} pela DESUP."
++        )
++        if turma_criada is not None:
++            mensagem += f" Turma criada: {turma_criada.identificador}."
++    else:
++        mensagem = (
++            f"A solicitação ({solicitacao.get_tipo_display().lower()}) do professor {solicitacao.nome_professor} para a unidade "
++            f"{solicitacao.unidade_solicitante.sigla} foi {estado} pela DESUP."
++        )
+     if motivo.strip():
+         mensagem = f"{mensagem} Motivo: {motivo.strip()}"
++    url_acao = reverse("dashboard_unidade")
++    if solicitacao.tipo == SolicitacaoProfessorExterno.TipoChoices.TURMA and solicitacao.matriz_id:
++        url_acao = f"{reverse('alloc_curricular')}?matriz_id={solicitacao.matriz_id}"
+     Notificacao.objects.create(
+         unidade_destino=solicitacao.unidade_solicitante,
+         titulo=f"Solicitação {solicitacao.get_status_display().lower()}",
+         mensagem=mensagem,
+-        url_acao=reverse("dashboard_unidade"),
++        url_acao=url_acao,
+     )
+     _enviar_email_unidade_apos_commit(
+         solicitacao.unidade_solicitante,
+@@ -605,12 +629,12 @@ def remover_solicitacao_professor_externo(*, request, solicitacao_id):
+     _exigir_desup(request.user)
+     solicitacao = (
+         SolicitacaoProfessorExterno.objects.select_for_update(of=("self",))
+-        .select_related("unidade_solicitante", "unidade_origem", "professor")
++        .select_related("unidade_solicitante", "unidade_origem", "professor", "matriz")
+         .get(pk=solicitacao_id)
+     )
+     era_pendente = solicitacao.status == SolicitacaoProfessorExterno.StatusChoices.PENDENTE
+     unidade = solicitacao.unidade_solicitante
+-    nome = solicitacao.nome_professor
++    nome = solicitacao.titulo_exibicao
+     detalhes = (
+         f"Solicitação {solicitacao.pk} removida; tipo {solicitacao.tipo}; "
+         f"situação {solicitacao.status}; unidade {unidade.pk}; professor {nome}; "
+@@ -620,8 +644,9 @@ def remover_solicitacao_professor_externo(*, request, solicitacao_id):
+     solicitacao.delete()
+ 
+     if era_pendente:
++        alvo = nome if solicitacao.eh_turma else f"do professor {nome}"
+         mensagem = (
+-            f"A solicitação ({tipo_display}) do professor {nome} para a unidade "
++            f"A solicitação ({tipo_display}) {alvo} para a unidade "
+             f"{unidade.sigla} foi removida pela DESUP."
+         )
+         Notificacao.objects.create(
+diff --git a/project_root/apps/core/views.py b/project_root/apps/core/views.py
+index 541dcc0..2d02342 100644
+--- a/project_root/apps/core/views.py
++++ b/project_root/apps/core/views.py
+@@ -1491,7 +1491,7 @@ class SolicitacaoProfessorExternoDesupView(DesupPrioridade1Mixin, TemplateView):
+         tipo = self.request.GET.get('tipo', '')
+         vinculo = self.request.GET.get('vinculo', '')
+         qs = SolicitacaoProfessorExterno.objects.select_related(
+-            'professor', 'unidade_solicitante', 'unidade_origem', 'solicitado_por', 'decidido_por'
++            'professor', 'unidade_solicitante', 'unidade_origem', 'solicitado_por', 'decidido_por', 'matriz'
+         )
+         if status in SolicitacaoProfessorExterno.StatusChoices.values:
+             qs = qs.filter(status=status)
+diff --git a/project_root/apps/horarios/services.py b/project_root/apps/horarios/services.py
+index 942a589..5098443 100644
+--- a/project_root/apps/horarios/services.py
++++ b/project_root/apps/horarios/services.py
+@@ -489,3 +489,102 @@ def dataset_exportacao(plano):
+             (ha.componente_matriz.nome_disciplina, ha.docente.nome if ha.docente_id else '', ha.sala)
+         )
+     return carga, tempos, celulas
++
++
++# ----------------------------------------------- lista "Planejamento de horário"
++def resumo_matrizes(unidade, semestre=None):
++    """Cartões da tela inicial do Planejamento de horário, agrupados por eixo.
++
++    Por matriz: quantas grades ela comporta (período × turma do CAP, ou uma por
++    período), quantas já foram salvas/finalizadas e quantos tempos semanais foram
++    distribuídos na grade. Poucas consultas, sem montar as grades inteiras.
++    """
++    from apps.allocations.views import GRUPOS_ENSINO
++    from apps.courses.models import ClassGroup, CurriculumMatrix, MatrixComponent
++
++    semestre = semestre or semestre_atual()
++    matrizes = list(
++        CurriculumMatrix.objects.filter(unidades=unidade, is_vigente=True)
++        .select_related('curso').order_by('curso__nome', 'turno', 'nome').distinct()
++    )
++    if not matrizes:
++        return []
++    ids = [m.pk for m in matrizes]
++
++    previsto_comp = {}                       # comp_id -> tempos/semana
++    previsto_periodo = defaultdict(int)      # (matriz, periodo) -> tempos/semana
++    periodos = defaultdict(set)
++    for c in (
++        MatrixComponent.objects.filter(matriz_id__in=ids)
++        .exclude(status=MatrixComponent.StatusChoices.NAO_OFERECIDA)
++        .select_related('matriz', 'matriz__curso')
++    ):
++        if not c.periodo:
++            continue
++        previsto_comp[c.pk] = tempos_previstos(c)
++        previsto_periodo[(c.matriz_id, c.periodo)] += previsto_comp[c.pk]
++        periodos[c.matriz_id].add(c.periodo)
++
++    turmas = defaultdict(int)                # (matriz, etapa) -> nº de turmas do CAP
++    for matriz_id, etapa in ClassGroup.objects.filter(
++        matriz_curricular_id__in=ids, unidade=unidade, ano_semestre=semestre,
++    ).values_list('matriz_curricular_id', 'etapa'):
++        turmas[(matriz_id, etapa)] += 1
++
++    planos = list(
++        PlanejamentoHorario.objects.filter(unidade=unidade, ano_semestre=semestre, matriz_id__in=ids)
++        .values_list('pk', 'matriz_id', 'status')
++    )
++    por_plano_comp = defaultdict(int)        # (plano, comp) -> tempos distintos na grade
++    for plano_id, comp_id, _dia, _tempo in HorarioAula.objects.filter(
++        planejamento_id__in=[p[0] for p in planos]
++    ).values_list('planejamento_id', 'componente_matriz_id', 'dia', 'tempo_id').distinct():
++        por_plano_comp[(plano_id, comp_id)] += 1
++    distribuidos = defaultdict(int)
++    for (plano_id, comp_id), n in por_plano_comp.items():
++        distribuidos[plano_id] += min(n, previsto_comp.get(comp_id, n))
++    status_planos = defaultdict(lambda: {'FINALIZADO': 0, 'RASCUNHO': 0, 'dist': 0})
++    for plano_id, matriz_id, status in planos:
++        st = status_planos[matriz_id]
++        st[status] = st.get(status, 0) + 1
++        st['dist'] += distribuidos.get(plano_id, 0)
++
++    nomes_grupo = dict(GRUPOS_ENSINO)
++    ordem_grupo = [codigo for codigo, _ in GRUPOS_ENSINO]
++    por_grupo = defaultdict(list)
++    for m in matrizes:
++        grades = previstos = 0
++        for periodo in periodos.get(m.pk, ()):
++            n = turmas.get((m.pk, periodo), 0) or 1
++            grades += n
++            previstos += previsto_periodo[(m.pk, periodo)] * n
++        st = status_planos.get(m.pk, {'FINALIZADO': 0, 'RASCUNHO': 0, 'dist': 0})
++        finalizadas, rascunhos = st['FINALIZADO'], st['RASCUNHO']
++        dist = min(st['dist'], previstos) if previstos else st['dist']
++        percentual = round(100 * dist / previstos) if previstos else 0
++        if grades and finalizadas >= grades:
++            situacao = 'concluida'
++        elif finalizadas or rascunhos or dist:
++            situacao = 'andamento'
++        else:
++            situacao = 'nao_iniciada'
++        eixo, _nome = eixo_da_matriz(m)
++        por_grupo[eixo].append({
++            'matriz': m,
++            'nome': m.nome or (f'Matriz - {m.curso.sigla}' if m.curso_id else 'Matriz'),
++            'modalidade_nome': m.regras_modalidade.nome,
++            'turno': m.turno or TURNO_PADRAO,
++            'turno_nome': NOME_TURNO.get(m.turno or TURNO_PADRAO, ''),
++            'grades': grades,
++            'finalizadas': finalizadas,
++            'rascunhos': rascunhos,
++            'nao_iniciadas': max(grades - finalizadas - rascunhos, 0),
++            'previstos': previstos,
++            'distribuidos': dist,
++            'percentual': min(percentual, 100),
++            'situacao': situacao,
++        })
++    codigos = [c for c in ordem_grupo if c in por_grupo] + sorted(set(por_grupo) - set(ordem_grupo))
++    return [
++        {'codigo': c, 'nome': nomes_grupo.get(c, c), 'cards': por_grupo[c]} for c in codigos
++    ]
+diff --git a/project_root/apps/horarios/tests.py b/project_root/apps/horarios/tests.py
+index 75af3fc..17b098f 100644
+--- a/project_root/apps/horarios/tests.py
++++ b/project_root/apps/horarios/tests.py
+@@ -33,7 +33,9 @@ class BaseHorarios(TestCase):
+             curso=self.curso, nome='Matriz Pedagogia', turno='M', is_vigente=True, is_rascunho=False,
+         )
+         self.matriz.unidades.add(self.unidade)
+-        self.contrato = ContractType.objects.create(nome='Efetivo 40h', max_class_hours=20, max_total_hours=40)
++        self.contrato = ContractType.objects.create(
++            nome='Efetivo 40h', max_class_hours=20, max_total_hours=40, max_classes=0,
++        )
+         self.prof_a = self.professor(1)
+         self.prof_b = self.professor(2)
+         self.comp_a = self.componente('Didática', 60)       # 60 ÷ 20 = 3 tempos/semana
+@@ -293,4 +295,68 @@ class AlocacaoIntegracaoTests(BaseHorarios):
+             reverse('alloc_curricular') + f'?unidade_id={self.unidade.pk}&matriz_id={self.matriz.pk}'
+         )
+         self.assertEqual(resp.status_code, 200)
+-        self.assertContains(resp, 'Planejamento de Horários')
++        self.assertContains(resp, 'Planejamento de horário')
++        self.assertContains(resp, 'de=alocacao_matriz')
++
++
++class ListaPlanejamentoTests(BaseHorarios):
++    """Submenu Alocação → Planejamento de horário: matrizes em versão grade de horários."""
++
++    def setUp(self):
++        super().setUp()
++        self.coord = get_user_model().objects.create_user(
++            'coord-lista@teste.local', 'senha-teste-123', perfil='COORDENADOR_UNIDADE',
++            unidade=self.unidade, dados_submetidos=True, forcar_troca_senha=False,
++        )
++
++    def test_coordenador_ve_as_matrizes_da_unidade(self):
++        self.client.force_login(self.coord)
++        resp = self.client.get(reverse('horarios:lista'))
++        self.assertEqual(resp.status_code, 200)
++        self.assertContains(resp, 'Matriz Pedagogia')
++        card = resp.context['grupos'][0]['cards'][0]
++        self.assertEqual((card['grades'], card['previstos'], card['distribuidos']), (1, 5, 0))
++        self.assertEqual(card['situacao'], 'nao_iniciada')
++
++    def test_resumo_conta_tempos_e_grades_finalizadas(self):
++        carga = services.CargaMatriz(self.matriz, self.unidade)
++        services.finalizar(carga, carga.periodos[0], None, '', self.grade_completa())
++        card = services.resumo_matrizes(self.unidade)[0]['cards'][0]
++        self.assertEqual((card['finalizadas'], card['distribuidos'], card['percentual']), (1, 5, 100))
++        self.assertEqual(card['situacao'], 'concluida')
++
++    def test_desup_escolhe_a_unidade(self):
++        desup = get_user_model().objects.create_user(
++            'desup-lista@teste.local', 'senha-teste-123', perfil='DESUP',
++            dados_submetidos=True, forcar_troca_senha=False,
++        )
++        self.client.force_login(desup)
++        resp = self.client.get(reverse('horarios:lista'))
++        self.assertContains(resp, 'Escolha uma unidade')
++        resp = self.client.get(reverse('horarios:lista'), {'unidade_id': self.unidade.pk})
++        self.assertContains(resp, 'Matriz Pedagogia')
++
++    def test_menu_lateral_tem_o_submenu_de_alocacao(self):
++        self.client.force_login(self.coord)
++        resp = self.client.get(reverse('horarios:lista'))
++        self.assertContains(resp, 'sb-group is-open')
++        self.assertContains(resp, 'aria-expanded="true"')
++        self.assertContains(resp, reverse('alloc_curricular'))
++        self.assertContains(resp, 'Planejamento de horário')
++
++    def test_planejamento_volta_para_a_tela_de_origem(self):
++        self.client.force_login(self.coord)
++        url = reverse('horarios:planejamento', args=[self.matriz.pk])
++        resp = self.client.get(url)
++        self.assertEqual(resp.context['voltar']['url'], reverse('horarios:lista') + f'?unidade_id={self.unidade.pk}')
++        resp = self.client.get(url, {'de': 'alocacao_matriz'})
++        self.assertIn(f'matriz_id={self.matriz.pk}', resp.context['voltar']['url'])
++
++    def test_planejamento_so_tem_tres_abas(self):
++        self.client.force_login(self.coord)
++        resp = self.client.get(reverse('horarios:planejamento', args=[self.matriz.pk]))
++        html = resp.content.decode()
++        for removida in ("'kanban'", "'comparar'", "'calor'", "'pendencias'"):
++            self.assertNotIn(removida, html)
++        for aba in ("'geral'", "'grade'", "'docentes'"):
++            self.assertIn(aba, html)
+diff --git a/project_root/apps/horarios/urls.py b/project_root/apps/horarios/urls.py
+index 20e241e..24f3871 100644
+--- a/project_root/apps/horarios/urls.py
++++ b/project_root/apps/horarios/urls.py
+@@ -5,6 +5,7 @@ from . import views
+ app_name = 'horarios'
+ 
+ urlpatterns = [
++    path('', views.ListaMatrizesView.as_view(), name='lista'),
+     path('matriz/<int:pk>/', views.PlanejamentoView.as_view(), name='planejamento'),
+     path('matriz/<int:pk>/validar/', views.ValidarGradeView.as_view(), name='validar'),
+     path('matriz/<int:pk>/destinos/', views.DestinosView.as_view(), name='destinos'),
+diff --git a/project_root/apps/horarios/views.py b/project_root/apps/horarios/views.py
+index 41b5d80..441185c 100644
+--- a/project_root/apps/horarios/views.py
++++ b/project_root/apps/horarios/views.py
+@@ -61,6 +61,34 @@ def _identidade(corpo):
+     return str(corpo.get('periodo') or ''), turma_id, str(corpo.get('rotulo') or '').strip()
+ 
+ 
++class ListaMatrizesView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
++    """Entrada do submenu Alocação → Planejamento de horário: as matrizes da
++    unidade em versão "grade de horários" (andamento das grades semanais)."""
++    template_name = 'horarios/lista.html'
++    allowed_profiles = PERFIS
++
++    def get_context_data(self, **kwargs):
++        context = super().get_context_data(**kwargs)
++        user = self.request.user
++        unidades = Unidade.objects.filter(status=True).order_by('nome')
++        if user.perfil == 'COORDENADOR_UNIDADE' and not user.is_superuser:
++            unidade = unidades.filter(pk=user.unidade_id).first() if user.unidade_id else None
++        else:
++            unidade_id = self.request.GET.get('unidade_id', '')
++            unidade = unidades.filter(pk=int(unidade_id)).first() if unidade_id.isdigit() else None
++        grupos = services.resumo_matrizes(unidade) if unidade is not None else []
++        cards = [c for g in grupos for c in g['cards']]
++        context.update({
++            'unidades': unidades,
++            'unidade': unidade,
++            'grupos': grupos,
++            'total_matrizes': len(cards),
++            'semestre': services.semestre_atual(),
++            'eh_desup': user.is_superuser or user.perfil == 'DESUP',
++        })
++        return context
++
++
+ class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
+     """Tela única do Planejamento de Horários (todos os modos usam o mesmo conjunto de dados)."""
+     template_name = 'horarios/planejamento.html'
+@@ -87,12 +115,26 @@ class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
+             'xlsx_plano': reverse('horarios:xlsx_plano', args=[0]).replace('/0/', '/__ID__/'),
+             'imprimir_plano': reverse('horarios:imprimir_plano', args=[0]).replace('/0/', '/__ID__/'),
+             'alocacao': reverse('alloc_curricular') + f'?unidade_id={unidade.pk}&matriz_id={matriz.pk}',
++            'lista': reverse('horarios:lista') + f'?unidade_id={unidade.pk}',
+         }
++        # Voltar "para a aba anterior": a alocação (lista ou matriz) quando veio de
++        # lá; senão, a lista do Planejamento de horário.
++        origem = request.GET.get('de', '')
++        if origem == 'alocacao_matriz':
++            voltar = {'url': urls['alocacao'], 'rotulo': 'Voltar à alocação desta matriz'}
++        elif origem == 'alocacao':
++            voltar = {
++                'url': reverse('alloc_curricular') + f'?unidade_id={unidade.pk}',
++                'rotulo': 'Voltar à Alocação Curricular',
++            }
++        else:
++            voltar = {'url': urls['lista'], 'rotulo': 'Voltar ao Planejamento de horário'}
+         context.update({
+             'matriz': matriz,
+             'unidade': unidade,
+             'dados': dados,
+             'urls': urls,
++            'voltar': voltar,
+             'pode_editar': can_user_edit_within_window(request.user, unidade),
+             'modo_inicial': request.GET.get('modo', 'geral'),
+             'plano_inicial': request.GET.get('plano', ''),
+diff --git a/project_root/static/css/dashboard.css b/project_root/static/css/dashboard.css
+index 12a15d1..c5e0a98 100644
+--- a/project_root/static/css/dashboard.css
++++ b/project_root/static/css/dashboard.css
+@@ -140,6 +140,18 @@ h1, h2, h3, h4, h5, h6, .font-black {
+     border-radius: 0 4px 4px 0;
+     background: #ffc400;
+ }
++/* Submenu (ex.: Alocação → Alocação Curricular / Planejamento de horário) */
++.sb-group-btn { width: 100%; border: 0; background: transparent; font: inherit; font-size: 0.875rem; font-weight: 600; text-align: left; cursor: pointer; }
++.sb-group-btn:focus-visible { outline: 2px solid #ffc400; outline-offset: -2px; }
++.sb-caret { margin-left: auto; font-size: 0.9rem !important; opacity: 0.7; transition: transform 0.15s; }
++.sb-group.is-open .sb-caret { transform: rotate(180deg); }
++.sb-sub[hidden] { display: none; }
++.sb-link.is-parent { background: rgba(255, 255, 255, 0.06); }
++.sb-sub { position: relative; margin: 0.15rem 0 0.25rem 1.45rem; padding-left: 0.85rem; border-left: 1px solid rgba(255, 255, 255, 0.18); }
++.sb-sublink { padding: 0.45rem 0.7rem; font-size: 0.82rem; font-weight: 600; color: rgba(255, 255, 255, 0.82); }
++.sb-sublink:hover { color: #fff; }
++.sb-sublink.is-active { color: #fff; font-weight: 800; }
++.sb-sublink.is-active::before { left: calc(-0.85rem - 2px); top: 22%; bottom: 22%; width: 3px; }
+ .sb-footer { padding: 0.75rem; border-top: 1px solid rgba(255, 255, 255, 0.10); }
+ .sb-logout { color: #fca5a5; }
+ .sb-logout:hover { background: rgba(127, 29, 29, 0.25); }
+diff --git a/project_root/templates/allocations/alloc_curricular.html b/project_root/templates/allocations/alloc_curricular.html
+index 1cc9db4..1373d54 100644
+--- a/project_root/templates/allocations/alloc_curricular.html
++++ b/project_root/templates/allocations/alloc_curricular.html
+@@ -18,7 +18,7 @@
+   {% endcomment %}
+ 
+   <!-- Topo: Filtros (a unidade do coordenador não precisa de seletor nem de caixa) -->
+-  {% if user.perfil == 'DESUP' or user.is_superuser or matrizes_data %}
++  {% if user.perfil == 'DESUP' or user.is_superuser %}
+   <div class="flex flex-wrap items-end gap-4 bg-white rounded-xl shadow-sm border border-slate-100 p-5">
+     {% if user.perfil == 'DESUP' or user.is_superuser %}
+     <form method="get" class="filter-grid flex-1">
+@@ -75,14 +75,6 @@
+     {% endif %}
+     {% endif %}
+ 
+-    {% if matrizes_data and user.perfil != 'DESUP' and not window_fechada %}
+-    <div class="w-full sm:w-auto sm:ml-auto">
+-      <button type="button" id="saveAllocBtn" onclick="openAllocSavedModal()" class="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#025c9f] hover:bg-[#153e70] text-white font-bold px-5 py-2.5 rounded-xl shadow-md transition-all hover:-translate-y-0.5 text-sm">
+-          <i class="ph ph-floppy-disk text-lg" id="saveAllocIcon"></i>
+-          <span id="saveAllocLabel">Salvar Alocações</span>
+-      </button>
+-    </div>
+-    {% endif %}
+   </div>
+   {% endif %}
+ 
+@@ -108,62 +100,51 @@
+     .ah-eixos{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,340px));gap:1rem;align-items:start}
+     .ah-root[data-modo="lista"] .ah-eixos{grid-template-columns:1fr}
+     .ah-eixo{background:#fff;border:1px solid #e2e8f0;border-radius:1rem;box-shadow:0 1px 2px rgba(15,23,42,.05);overflow:hidden}
+-    .ah-eixo-cab{width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .7rem;padding:.8rem 1rem;background:var(--ah-azul);color:#fff;border:0;cursor:pointer;text-align:left}
+-    .ah-eixo-cab h3{flex:1;font-size:1rem;font-weight:900;line-height:1.2;display:flex;align-items:center;gap:.5rem;margin:0}
+-    .ah-eixo-meta{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;width:100%;order:3}
+-    .ah-pill{display:inline-flex;align-items:center;gap:.25rem;border-radius:999px;padding:.12rem .55rem;font-size:.68rem;font-weight:800;background:rgba(255,255,255,.18);color:#fff}
+-    .ah-pill.warn{background:#ffedd5;color:#c2410c}
+-    .ah-pill.ok{background:#d1fae5;color:#047857}
+-    .ah-caret{transition:transform .15s}
+-    .ah-eixo-cab[aria-expanded="false"] .ah-caret{transform:rotate(-90deg)}
++    .ah-eixo-cab{display:flex;align-items:center;box-sizing:border-box;height:3.9rem;padding:.6rem 1rem;background:var(--ah-azul);color:#fff}
++    .ah-eixo-cab h3{font-size:1rem;font-weight:900;line-height:1.2;display:flex;align-items:center;gap:.5rem;margin:0;min-width:0}
++    .ah-eixo-cab h3 span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+     .ah-eixo-corpo{padding:.9rem}
+     .ah-grid{display:grid;gap:.7rem;grid-template-columns:minmax(0,1fr)}
+     .ah-head{min-width:0}
+-    .ah-card{position:relative;box-sizing:border-box;height:14.5rem;border:1px solid #e2e8f0;border-radius:.9rem;padding:.8rem .9rem;background:#fff;display:flex;flex-direction:column;gap:.5rem}
++    .ah-card{position:relative;box-sizing:border-box;height:13.75rem;border:1px solid #e2e8f0;border-radius:.9rem;padding:.9rem 1rem;background:#fff;display:flex;flex-direction:column;gap:.8rem}
+     .ah-root[data-modo="periodos"] .ah-card,.ah-root[data-modo="pendencias"] .ah-card{height:17.5rem}
+     .ah-card:hover{border-color:#93c5fd;box-shadow:0 2px 8px rgba(2,92,159,.08)}
+     .ah-card.pend{border-left:4px solid #f97316}
+     .ah-card.comp{border-left:4px solid #10b981}
+-    .ah-titulo{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.5em;font-size:.95rem;font-weight:900;line-height:1.25;color:var(--ah-azul);text-decoration:none}
++    .ah-titulo{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.5em;font-size:1rem;font-weight:900;line-height:1.25;color:var(--ah-azul);text-decoration:none}
++    .ah-mod{margin:.2rem 0 0;font-size:.74rem;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
++    .ah-sigla{font-size:.7rem;font-weight:700;color:#475569}
++    .ah-prog-bloco{display:flex;flex-direction:column;gap:.35rem}
++    .ah-prog-topo{display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;font-size:.72rem;font-weight:700;color:#64748b}
++    .ah-prog-topo b{font-size:.9rem;font-weight:900;color:#1e293b}
+     .ah-titulo:hover{color:var(--ah-azul-esc);text-decoration:underline}
+-    .ah-sub>span:first-child{overflow:hidden;text-overflow:ellipsis;min-width:0}
+-    .ah-sub{display:flex;flex-wrap:nowrap;overflow:hidden;white-space:nowrap;gap:.3rem .5rem;align-items:center;font-size:.7rem;color:#64748b;margin-top:.15rem}
++    .ah-sub{display:flex;flex-wrap:nowrap;overflow:hidden;white-space:nowrap;gap:.35rem .5rem;align-items:center;font-size:.7rem;color:#64748b;margin-top:.45rem}
+     .ah-turno{border-radius:.4rem;padding:.05rem .4rem;font-size:.62rem;font-weight:900;text-transform:uppercase;letter-spacing:.04em;border:1px solid #e2e8f0;background:#f1f5f9;color:#475569}
+     .ah-turno.M{background:#fffbeb;color:#b45309;border-color:#fde68a}
+     .ah-turno.T{background:#f0f9ff;color:#0369a1;border-color:#bae6fd}
+     .ah-turno.N{background:#eef2ff;color:#4338ca;border-color:#c7d2fe}
+-    .ah-ind{display:flex;flex-wrap:nowrap;gap:.35rem}
+-    .ah-ind span{display:inline-flex;flex-direction:column;flex:1 1 0;min-width:0;border:1px solid #f1f5f9;background:#f8fafc;border-radius:.6rem;padding:.25rem .5rem}
+-    .ah-ind small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+-    .ah-ind b{font-size:.82rem;font-weight:900;color:#1e293b;line-height:1.1}
+-    .ah-ind small{font-size:.58rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#94a3b8}
+-    .ah-ind .pendv b{color:#c2410c}
+     .ah-prog{display:flex;align-items:center;gap:.5rem}
+     .ah-barra{flex:1;height:8px;border-radius:999px;background:#f1f5f9;overflow:hidden}
+     .ah-barra div{height:100%;border-radius:999px}
+     .ah-pct{font-size:.78rem;font-weight:900;min-width:2.4rem;text-align:right}
+-    .ah-acts{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.1rem}
+-    .ah-a{display:inline-flex;align-items:center;gap:.3rem;border-radius:.7rem;padding:.38rem .7rem;font-size:.72rem;font-weight:800;text-decoration:none;border:1px solid transparent}
++    .ah-acts{display:flex;gap:.5rem;margin-top:auto}
++    .ah-a{flex:1 1 0;justify-content:center;display:inline-flex;align-items:center;gap:.35rem;border-radius:.7rem;padding:.5rem .7rem;font-size:.78rem;font-weight:800;text-decoration:none;border:1px solid transparent}
+     .ah-a.pri{background:var(--ah-azul);color:#fff}.ah-a.pri:hover{background:var(--ah-azul-esc)}
+     .ah-a.sec{background:#fff;color:var(--ah-azul);border-color:#bfdbfe}.ah-a.sec:hover{background:#eff6ff}
+-    .ah-per{display:none;flex-wrap:wrap;align-content:flex-start;gap:.3rem;height:3.3rem;overflow-y:auto;padding-top:.45rem;border-top:1px dashed #e2e8f0}
++    .ah-per{display:none;flex-wrap:wrap;align-content:flex-start;gap:.3rem;max-height:3.6rem;overflow-y:auto;padding-top:.45rem;border-top:1px dashed #e2e8f0}
+     .ah-p{display:inline-flex;align-items:center;gap:.3rem;border-radius:.55rem;padding:.2rem .5rem;font-size:.68rem;font-weight:800;text-decoration:none;border:1px solid #e2e8f0;background:#f8fafc;color:#475569}
+     .ah-p.pend{background:#fff7ed;border-color:#fed7aa;color:#c2410c}
+     .ah-p.ok{background:#ecfdf5;border-color:#a7f3d0;color:#047857}
+     .ah-p:hover{filter:brightness(.96)}
+-    .ah-det{margin-top:auto}
+-    .ah-det-corpo{position:absolute;left:.5rem;right:.5rem;bottom:2.4rem;z-index:5;background:#fff;border:1px solid #cbd5e1;border-radius:.7rem;padding:.6rem .7rem;box-shadow:0 6px 18px rgba(15,23,42,.15)}
+-    .ah-det summary{cursor:pointer;font-size:.72rem;font-weight:800;color:#64748b;list-style:none;display:flex;align-items:center;gap:.25rem}
+-    .ah-det summary::-webkit-details-marker{display:none}
+-    .ah-det[open] summary i{transform:rotate(180deg)}
+-    .ah-det-corpo{font-size:.72rem;color:#64748b;display:grid;gap:.25rem}
+     .ah-root[data-modo="periodos"] .ah-per,.ah-root[data-modo="pendencias"] .ah-per{display:flex}
+     .ah-root[data-modo="pendencias"] .ah-p:not(.pend){display:none}
+     .ah-root[data-modo="lista"] .ah-grid{grid-template-columns:1fr;gap:.4rem}
+-    .ah-root[data-modo="lista"] .ah-card{height:auto;display:grid;grid-template-columns:minmax(0,2.4fr) auto minmax(110px,1fr) auto;align-items:center;gap:.8rem;padding:.5rem .8rem}
+-    .ah-root[data-modo="lista"] .ah-det,.ah-root[data-modo="lista"] .ah-per{display:none}
+-    .ah-root[data-modo="lista"] .ah-ind small{display:none}
+-    .ah-root[data-modo="lista"] .ah-ind span{flex-direction:row;gap:.25rem;min-width:0;padding:.15rem .45rem}
++    .ah-root[data-modo="lista"] .ah-card{height:auto;display:grid;grid-template-columns:minmax(0,2fr) minmax(150px,1fr) auto;align-items:center;gap:.9rem;padding:.55rem .9rem}
++    .ah-root[data-modo="lista"] .ah-per,.ah-root[data-modo="lista"] .ah-mod{display:none}
++    .ah-root[data-modo="lista"] .ah-sub{margin-top:.2rem}
++    .ah-root[data-modo="lista"] .ah-titulo{min-height:0}
++    .ah-root[data-modo="lista"] .ah-acts{margin-top:0}
++    .ah-root[data-modo="lista"] .ah-a{flex:0 0 auto}
+     @media (max-width:900px){.ah-root[data-modo="lista"] .ah-card{grid-template-columns:1fr}.ah-conta{margin-left:0}}
+     .ah-vazio{display:none;text-align:center;padding:3rem 1rem;color:#94a3b8;background:#fff;border:1px dashed #cbd5e1;border-radius:1rem}
+   </style>
+@@ -201,11 +182,10 @@
+       </select>
+       <div class="ah-modos" role="group" aria-label="Modo de visualização">
+         <button type="button" data-modo="cards" aria-pressed="true" title="Grade de cartões"><i class="ph ph-squares-four"></i>Cartões</button>
+-        <button type="button" data-modo="lista" aria-pressed="false" title="Lista compacta"><i class="ph ph-list-bullets"></i>Lista</button>
++        <button type="button" data-modo="lista" aria-pressed="false" title="Lista compacta"><i class="ph ph-rows"></i>Lista</button>
+         <button type="button" data-modo="periodos" aria-pressed="false" title="Expandido por período"><i class="ph ph-stack"></i>Períodos</button>
+         <button type="button" data-modo="pendencias" aria-pressed="false" title="Somente pendências"><i class="ph ph-warning-circle"></i>Pendências</button>
+       </div>
+-      <button type="button" class="ah-btn" id="ahExpandir" title="Expandir ou recolher todos os eixos"><i class="ph ph-arrows-vertical"></i><span>Recolher eixos</span></button>
+       <button type="button" class="ah-btn ah-oculto" id="ahLimpar"><i class="ph ph-x"></i>Limpar filtros</button>
+       <span class="ah-conta" id="ahContagem" aria-live="polite"></span>
+     </div>
+@@ -213,16 +193,9 @@
+     <div class="ah-eixos">
+     {% for g in grupos_cards %}
+     <section class="ah-eixo" data-eixo="{{ g.codigo }}" aria-label="{{ g.nome }}">
+-      <button type="button" class="ah-eixo-cab" aria-expanded="true" aria-controls="ah-corpo-{{ g.codigo }}">
+-        <h3><i class="ph {% if g.codigo == 'SUPERIOR' %}ph-graduation-cap{% else %}ph-student{% endif %} text-xl" aria-hidden="true"></i>{{ g.nome }}</h3>
+-        <span class="ah-eixo-meta">
+-          <span class="ah-pill"><span class="ah-n-vis">{{ g.total }}</span>/{{ g.total }} matriz{{ g.total|pluralize:",es" }}</span>
+-          <span class="ah-pill">{{ g.completas }} concluída{{ g.completas|pluralize }}</span>
+-          {% if g.pendentes %}<span class="ah-pill warn">{{ g.pendentes }} pendente{{ g.pendentes|pluralize }}</span>{% else %}<span class="ah-pill ok"><i class="ph ph-check-circle"></i>Preenchida</span>{% endif %}
+-          <span class="ah-pill">{{ g.percentual }}%</span>
+-        </span>
+-        <i class="ph ph-caret-down ah-caret text-lg" aria-hidden="true"></i>
+-      </button>
++      <div class="ah-eixo-cab">
++        <h3 title="{{ g.nome }}"><i class="ph {% if g.codigo == 'SUPERIOR' %}ph-graduation-cap{% else %}ph-student{% endif %} text-xl" aria-hidden="true"></i><span>{{ g.nome }}</span></h3>
++      </div>
+       <div class="ah-eixo-corpo" id="ah-corpo-{{ g.codigo }}">
+         <div class="ah-grid">
+           {% for card in g.cards %}
+@@ -234,49 +207,36 @@
+             <div class="ah-head">
+               <a class="ah-titulo" href="?unidade_id={{ unidade_selecionada_id }}&matriz_id={{ card.matriz.id }}"
+                  title="Abrir alocação de {{ card.nome_exibicao }} ({{ card.turno_display }})">{{ card.nome_exibicao }}</a>
++              <p class="ah-mod" title="{{ card.modalidade_nome }}">{{ card.modalidade_nome }}</p>
+               <div class="ah-sub">
+-                <span>{{ card.modalidade_nome }}</span>
+-                <span class="ah-turno {{ card.matriz.turno }}"><i class="ph ph-clock"></i> {{ card.turno_display }}</span>
+-                {% if card.matriz.curso %}<span>{{ card.matriz.curso.sigla }}</span>{% endif %}
++                <span class="ah-turno {{ card.matriz.turno }}"><i class="ph ph-clock" aria-hidden="true"></i> {{ card.turno_display }}</span>
++                {% if card.matriz.curso %}<span class="ah-sigla">{{ card.matriz.curso.sigla }}</span>{% endif %}
+               </div>
+             </div>
+-            <div class="ah-ind">
+-              <span><b>{{ card.preenchidos }}/{{ card.ofertados }}</b><small>Componentes</small></span>
+-              <span>
+-                {% if card.cap %}<b>{{ card.ha_alocada|floatformat:"-1" }}/{{ card.ha_total|floatformat:"-1" }}</b><small>{{ card.rotulo_credito_curto }}</small>
+-                {% else %}<b>{{ card.ha_alocada|floatformat:0 }}/{{ card.ha_total|floatformat:0 }}h</b><small>Tempos (HA/sem)</small>{% endif %}
+-              </span>
+-              <span class="{% if card.pendentes %}pendv{% endif %}"><b>{{ card.pendentes }}</b><small>Pendências</small></span>
+-            </div>
+-            <div class="ah-prog" title="Carga preenchida">
+-              <div class="ah-barra"><div style="width:{{ card.percentual }}%;background-color:{% if card.completa %}#10b981{% else %}#025c9f{% endif %};"></div></div>
+-              <span class="ah-pct" style="color:{% if card.completa %}#047857{% else %}#025c9f{% endif %};">{{ card.percentual }}%</span>
++            <div class="ah-prog-bloco">
++              <div class="ah-prog-topo">
++                <span>Componentes com docente</span>
++                <b>{{ card.preenchidos }}/{{ card.ofertados }}</b>
++              </div>
++              <div class="ah-prog" role="progressbar" aria-label="Componentes com docente" aria-valuenow="{{ card.percentual_componentes }}" aria-valuemin="0" aria-valuemax="100">
++                <div class="ah-barra"><div style="width:{{ card.percentual_componentes }}%;background-color:{% if card.completa %}#10b981{% else %}#025c9f{% endif %};"></div></div>
++                <span class="ah-pct" style="color:{% if card.completa %}#047857{% else %}#025c9f{% endif %};">{{ card.percentual_componentes }}%</span>
++              </div>
+             </div>
+             <div class="ah-acts">
+-              <a class="ah-a pri" href="?unidade_id={{ unidade_selecionada_id }}&matriz_id={{ card.matriz.id }}"><i class="ph ph-arrow-square-out"></i>Alocação</a>
+-              <a class="ah-a sec" href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}" title="Planejamento de Horários desta matriz"><i class="ph ph-calendar-dots"></i>Horários</a>
++              <a class="ah-a pri" href="?unidade_id={{ unidade_selecionada_id }}&matriz_id={{ card.matriz.id }}"><i class="ph ph-calendar-check" aria-hidden="true"></i>Alocação</a>
++              <a class="ah-a sec" href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&de=alocacao" title="Planejamento de horário desta matriz"><i class="ph ph-calendar-dots" aria-hidden="true"></i>Horários</a>
+             </div>
+             <div class="ah-per" aria-label="Períodos de {{ card.nome_exibicao }}">
+               {% for p in card.periodos %}
+               <a class="ah-p {% if p.pendentes %}pend{% else %}ok{% endif %}"
+-                 href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&plano={{ p.periodo|urlencode }}"
+-                 title="{{ p.rotulo }}: {{ p.preenchidos }}/{{ p.total }} componentes{% if p.pendentes %} · {{ p.pendentes }} pendente(s){% endif %} — abrir planejamento de horários">
++                 href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&de=alocacao&plano={{ p.periodo|urlencode }}"
++                 title="{{ p.rotulo }}: {{ p.preenchidos }}/{{ p.total }} componentes{% if p.pendentes %} · {{ p.pendentes }} pendente(s){% endif %} — abrir planejamento de horário">
+                 {% if p.periodo.isdigit %}{{ p.rotulo }}º{% else %}{{ p.rotulo }}{% endif %}
+                 <span>{{ p.preenchidos }}/{{ p.total }}</span>
+               </a>
+               {% endfor %}
+             </div>
+-            <details class="ah-det">
+-              <summary><i class="ph ph-caret-down"></i>Detalhes da matriz</summary>
+-              <div class="ah-det-corpo">
+-                {% if card.matriz.curso %}<span>{{ card.matriz.curso.sigla }} — {{ card.matriz.curso.nome }}</span>{% endif %}
+-                <span>{{ card.total_componentes }} componente{{ card.total_componentes|pluralize }}{% if card.nao_oferecidos %} · {{ card.nao_oferecidos }} não oferecido{{ card.nao_oferecidos|pluralize }}{% endif %} · CH total {{ card.ch_total|floatformat:"-1" }}h</span>
+-                {% if card.turma_unica %}
+-                <span><i class="ph ph-users-three"></i>
+-                  {% if card.total_turmas %}{{ card.total_turmas }} turma(s) · {{ card.turmas_com_regente }} com regente{% else %}Nenhuma turma criada{% endif %}</span>
+-                {% endif %}
+-              </div>
+-            </details>
+           </article>
+           {% endfor %}
+         </div>
+@@ -302,30 +262,53 @@
+ 
+   {% for item in matrizes_data %}
+   <div class="mb-8 space-y-4">
+-    <div class="flex flex-wrap items-center justify-between gap-3">
+-      <div class="flex flex-wrap items-center gap-3">
+-        <a href="?unidade_id={{ unidade_selecionada_id }}"
+-           class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50 hover:text-[#025c9f] transition-colors shadow-sm">
+-          <i class="ph ph-arrow-left text-base"></i>
+-          Voltar às matrizes
+-        </a>
+-        <a href="{% url 'horarios:planejamento' item.matriz.id %}?unidade_id={{ unidade_selecionada_id }}"
+-           class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-white text-xs font-bold text-[#025c9f] hover:bg-blue-50 transition-colors shadow-sm"
+-           title="Planejar os horários desta matriz (grade semanal)">
+-          <i class="ph ph-calendar-dots text-base"></i>
+-          Planejamento de Horários
++    <header class="ac-cab">
++      <a href="?unidade_id={{ unidade_selecionada_id }}" class="ac-voltar" title="Voltar às matrizes" aria-label="Voltar às matrizes">
++        <i class="ph ph-arrow-left" aria-hidden="true"></i>
++      </a>
++      <div class="ac-cab-nome">
++        <span class="ac-cab-trilha">Alocação Curricular{% if unidade_selecionada %} · {{ unidade_selecionada.sigla }}{% endif %}</span>
++        <h2>
++          <span class="ac-cab-titulo">{{ item.matriz.nome|default:item.matriz.curso.sigla }}</span>
++          {% if item.matriz.curso %}<span class="ac-cab-sigla">{{ item.matriz.curso.sigla }}</span>{% endif %}
++          {% if item.matriz.turno %}<span class="ac-cab-turno">{{ item.matriz.get_turno_display }}</span>{% endif %}
++        </h2>
++      </div>
++      <div class="ac-cab-acoes">
++        <a href="{% url 'horarios:planejamento' item.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&de=alocacao_matriz"
++           class="ac-cab-btn" title="Planejar os horários desta matriz (grade semanal)">
++          <i class="ph ph-calendar-dots" aria-hidden="true"></i>
++          Planejamento de horário
+         </a>
+-        <h3 class="text-lg font-black text-[#025c9f] uppercase tracking-wide flex items-center gap-2">
+-          <i class="ph ph-file-text text-xl text-[#025c9f]"></i>
+-          {{ item.matriz.nome|default:item.matriz.curso.sigla }} — {{ item.matriz.curso.sigla }}
+-          {% if item.matriz.turno %}
+-          <span class="px-2.5 py-0.5 rounded-lg text-xs font-black bg-blue-50 text-[#025c9f] border border-blue-200 normal-case">
+-            {{ item.matriz.get_turno_display }}
+-          </span>
+-          {% endif %}
+-        </h3>
++        {% if user.perfil != 'DESUP' and not window_fechada %}
++        <button type="button" id="saveAllocBtn" onclick="openAllocSavedModal()" class="ac-cab-btn pri">
++          <i class="ph ph-floppy-disk" id="saveAllocIcon" aria-hidden="true"></i>
++          <span id="saveAllocLabel">Salvar Alocações</span>
++        </button>
++        {% endif %}
+       </div>
+-    </div>
++    </header>
++    <style>
++      .ac-cab{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1rem;background:#fff;border:1px solid #e2e8f0;border-radius:1rem;padding:.75rem 1rem;box-shadow:0 1px 2px rgba(15,23,42,.05)}
++      .ac-voltar{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:2.25rem;height:2.25rem;border-radius:999px;color:#64748b;text-decoration:none;transition:background-color .12s,color .12s}
++      .ac-voltar:hover{background:#eff6ff;color:#025c9f}
++      .ac-voltar:focus-visible{outline:3px solid #f59e0b;outline-offset:1px}
++      .ac-voltar i{font-size:1.15rem}
++      .ac-cab-nome{min-width:0;flex:1 1 16rem}
++      .ac-cab-trilha{display:block;font-size:.68rem;font-weight:700;color:#94a3b8;letter-spacing:.02em}
++      .ac-cab-nome h2{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .6rem;line-height:1.2}
++      .ac-cab-titulo{font-size:1.15rem;font-weight:900;color:#025c9f;letter-spacing:.01em}
++      .ac-cab-sigla{font-size:.8rem;font-weight:700;color:#64748b}
++      .ac-cab-turno{border-radius:.45rem;padding:.08rem .5rem;font-size:.7rem;font-weight:800;background:#eff6ff;color:#025c9f;border:1px solid #bfdbfe}
++      .ac-cab-acoes{display:flex;flex-wrap:wrap;gap:.5rem;margin-left:auto}
++      .ac-cab-btn{display:inline-flex;align-items:center;gap:.4rem;border-radius:.75rem;padding:.55rem .95rem;font-size:.8rem;font-weight:800;text-decoration:none;border:1px solid #bfdbfe;background:#fff;color:#025c9f;cursor:pointer;transition:background-color .12s}
++      .ac-cab-btn:hover{background:#eff6ff}
++      .ac-cab-btn.pri{background:#025c9f;border-color:#025c9f;color:#fff;box-shadow:0 2px 6px rgba(2,92,159,.25)}
++      .ac-cab-btn.pri:hover{background:#153e70}
++      .ac-cab-btn.pri.bg-green-700{background:#15803d;border-color:#15803d}
++      .ac-cab-btn i{font-size:1.05rem}
++      @media (max-width:640px){.ac-cab-acoes{width:100%}.ac-cab-btn{flex:1 1 auto;justify-content:center}}
++    </style>
+ 
+     <!-- Filtros dentro da alocação da matriz -->
+     <div class="flex flex-wrap items-end gap-4 bg-white rounded-xl shadow-sm border border-slate-100 p-4">
+@@ -421,16 +404,30 @@
+         </tbody>
+       </table>
+       {% if user.perfil == 'DESUP' or user.perfil == 'COORDENADOR_UNIDADE' %}
+-      <div class="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
+-        <span class="text-xs font-bold text-slate-500 uppercase">Adicionar turma:</span>
+-        {% for etapa in item.etapas %}
+-        <button type="button" class="ac-turma-acao inline-flex items-center gap-1 rounded border border-dashed border-slate-300 px-2.5 py-1 text-xs font-bold text-[#025c9f] hover:border-[#025c9f] hover:bg-blue-50 transition-colors"
+-                data-url="{% url 'criar_turma_cap' pk=item.matriz.id %}" data-etapa="{{ etapa }}"
++      <div class="ac-add-turmas">
++        <span class="ac-add-rotulo">Adicionar turma:</span>
++        {% for e in item.etapas_abertura %}
++        {% if e.pendente %}
++        <span class="ac-etapa-btn aguardando" title="Pedido de nova turma de {{ e.etapa }} aguardando a DESUP">
++          <i class="ph ph-hourglass" aria-hidden="true"></i> {{ e.etapa }}
++          <span class="ac-etapa-tag">Aguardando DESUP</span>
++        </span>
++        {% else %}
++        <button type="button" class="ac-turma-acao ac-etapa-btn{% if e.requer_autorizacao %} autorizacao{% endif %}"
++                data-url="{% url 'criar_turma_cap' pk=item.matriz.id %}" data-etapa="{{ e.etapa }}"
++                {% if e.requer_autorizacao %}data-requer-autorizacao="true" data-turmas="{{ e.turmas }}"
++                title="{{ e.etapa }} já tem {{ e.turmas }} turma{{ e.turmas|pluralize }}. A próxima precisa de autorização da DESUP."{% endif %}
+                 {% if window_fechada and user.perfil != 'DESUP' %}data-window-lock="true"{% endif %}>
+-          <i class="ph ph-plus-circle text-sm" aria-hidden="true"></i> {{ etapa }}
++          <i class="ph {% if e.requer_autorizacao %}ph-lock-key{% else %}ph-plus-circle{% endif %}" aria-hidden="true"></i> {{ e.etapa }}
++          {% if e.requer_autorizacao %}<span class="ac-etapa-tag">Pedir à DESUP</span>{% endif %}
+         </button>
++        {% endif %}
+         {% endfor %}
+       </div>
++      {% if user.perfil == 'COORDENADOR_UNIDADE' %}
++      <p class="ac-add-nota"><i class="ph ph-info" aria-hidden="true"></i>
++        A primeira turma de cada ano é aberta aqui. A partir da segunda, o pedido vai para a DESUP (Solicitações) e a turma é aberta quando ela aprovar.</p>
++      {% endif %}
+       {% endif %}
+     </div>
+     {% endif %}
+@@ -533,6 +530,58 @@
+ <template id="acSlotTemplate">{% include 'allocations/partials/_slot_docente.html' with comp=None linha=None extra=True nova=True %}</template>
+ 
+ {# Aviso discreto do salvamento automático #}
++{# Pedido de autorização à DESUP para abrir a 2ª turma (ou mais) de uma etapa do CAP #}
++<div id="acTurmaAutorizacao" class="ac-modal" hidden role="dialog" aria-modal="true" aria-labelledby="acTurmaAutTitulo">
++  <form class="ac-modal-caixa" novalidate>
++    <div class="ac-modal-topo">
++      <span class="ac-modal-icone"><i class="ph ph-lock-key" aria-hidden="true"></i></span>
++      <div>
++        <h2 id="acTurmaAutTitulo">Nova turma de <span data-etapa-nome></span></h2>
++        <p data-aviso></p>
++      </div>
++      <button type="button" class="ac-modal-x" data-fechar aria-label="Fechar"><i class="ph ph-x"></i></button>
++    </div>
++    <p class="ac-modal-texto">Abrir mais de uma turma por ano depende de autorização da DESUP. O pedido vai para o canal de <b>Solicitações</b> da DESUP e a turma é criada assim que ela aprovar.</p>
++    <label for="acTurmaJustificativa" class="ac-modal-rotulo">Justificativa para a DESUP</label>
++    <textarea id="acTurmaJustificativa" rows="4" maxlength="2000" placeholder="Ex.: 38 alunos matriculados no 1º Ano; a sala comporta 30."></textarea>
++    <p class="ac-modal-erro" data-erro role="alert"></p>
++    <div class="ac-modal-acoes">
++      <button type="button" class="ac-mbtn" data-fechar>Cancelar</button>
++      <button type="submit" class="ac-mbtn pri"><i class="ph ph-paper-plane-tilt" aria-hidden="true"></i> Enviar pedido à DESUP</button>
++    </div>
++  </form>
++</div>
++<style>
++  .ac-add-turmas{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.75rem 1rem;border-top:1px solid #f1f5f9}
++  .ac-add-rotulo{font-size:.72rem;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.04em}
++  .ac-etapa-btn{display:inline-flex;align-items:center;gap:.3rem;border:1px dashed #cbd5e1;border-radius:.5rem;padding:.3rem .65rem;font-size:.75rem;font-weight:800;color:#025c9f;background:#fff;cursor:pointer;transition:background-color .12s,border-color .12s}
++  .ac-etapa-btn:hover{border-color:#025c9f;background:#eff6ff}
++  .ac-etapa-btn.autorizacao{border-style:solid;border-color:#fcd34d;background:#fffbeb;color:#92400e}
++  .ac-etapa-btn.autorizacao:hover{background:#fef3c7}
++  .ac-etapa-btn.aguardando{border-style:solid;border-color:#e2e8f0;background:#f8fafc;color:#64748b;cursor:default}
++  .ac-etapa-tag{border-radius:999px;padding:0 .45rem;font-size:.62rem;font-weight:800;background:rgba(0,0,0,.06)}
++  .ac-add-nota{display:flex;gap:.35rem;align-items:flex-start;margin:0;padding:0 1rem .8rem;font-size:.72rem;color:#64748b}
++  .ac-modal{position:fixed;inset:0;z-index:160;display:flex;align-items:center;justify-content:center;padding:1rem;background:rgba(15,23,42,.45)}
++  .ac-modal[hidden]{display:none}
++  .ac-modal-caixa{width:min(520px,100%);background:#fff;border-radius:1rem;box-shadow:0 20px 50px rgba(15,23,42,.25);padding:1.25rem;display:flex;flex-direction:column;gap:.6rem}
++  .ac-modal-topo{display:flex;gap:.75rem;align-items:flex-start}
++  .ac-modal-topo h2{margin:0;font-size:1.05rem;font-weight:900;color:#1e293b}
++  .ac-modal-topo p{margin:.15rem 0 0;font-size:.8rem;color:#92400e;font-weight:600}
++  .ac-modal-icone{flex-shrink:0;width:2.5rem;height:2.5rem;border-radius:.75rem;display:inline-flex;align-items:center;justify-content:center;background:#fef3c7;color:#b45309;font-size:1.3rem}
++  .ac-modal-x{margin-left:auto;border:0;background:transparent;color:#94a3b8;font-size:1.2rem;cursor:pointer;padding:.25rem}
++  .ac-modal-x:hover{color:#475569}
++  .ac-modal-texto{margin:0;font-size:.82rem;color:#475569;line-height:1.45}
++  .ac-modal-rotulo{font-size:.72rem;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.04em}
++  .ac-modal textarea{width:100%;border:1px solid #cbd5e1;border-radius:.6rem;padding:.6rem .7rem;font-size:.88rem;resize:vertical;outline:none}
++  .ac-modal textarea:focus{border-color:#025c9f;box-shadow:0 0 0 3px rgba(2,92,159,.12)}
++  .ac-modal-erro{margin:0;min-height:1em;font-size:.75rem;font-weight:700;color:#dc2626}
++  .ac-modal-acoes{display:flex;justify-content:flex-end;gap:.5rem}
++  .ac-mbtn{display:inline-flex;align-items:center;gap:.35rem;border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:.65rem;padding:.5rem .9rem;font-size:.82rem;font-weight:800;cursor:pointer}
++  .ac-mbtn:hover{background:#f8fafc}
++  .ac-mbtn.pri{background:#025c9f;border-color:#025c9f;color:#fff}
++  .ac-mbtn.pri:hover{background:#153e70}
++  .ac-mbtn:disabled{opacity:.6;cursor:wait}
++</style>
+ <div id="allocToast" class="pointer-events-none fixed bottom-5 right-5 z-[150] hidden items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white shadow-lg" role="status" aria-live="polite"></div>
+ 
+ {# Popup de confirmação genérico (substitui o confirm() do navegador) #}
+@@ -1397,9 +1446,70 @@
+     return t ? t.substring('csrftoken='.length) : '';
+   }
+   const UNIDADE = '{{ unidade_selecionada_id|default:"" }}';
++  // Pedido de autorização (2ª turma em diante): modal com a justificativa.
++  const modalTurma = document.getElementById('acTurmaAutorizacao');
++  function pedirAutorizacao(btn, mensagem) {
++    if (!modalTurma) return;
++    modalTurma.querySelector('[data-etapa-nome]').textContent = btn.dataset.etapa || '';
++    const aviso = modalTurma.querySelector('[data-aviso]');
++    aviso.textContent = mensagem || ('Já existe turma de ' + (btn.dataset.etapa || 'esta etapa') + ' nesta unidade.');
++    const campo = modalTurma.querySelector('textarea');
++    const erro = modalTurma.querySelector('[data-erro]');
++    campo.value = ''; erro.textContent = '';
++    modalTurma.hidden = false;
++    setTimeout(function () { campo.focus(); }, 30);
++    modalTurma._btn = btn;
++  }
++  if (modalTurma) {
++    const fechar = function () { modalTurma.hidden = true; if (modalTurma._btn) modalTurma._btn.focus(); };
++    modalTurma.addEventListener('click', function (e) {
++      if (e.target === modalTurma || e.target.closest('[data-fechar]')) fechar();
++    });
++    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !modalTurma.hidden) fechar(); });
++    modalTurma.querySelector('form').addEventListener('submit', function (e) {
++      e.preventDefault();
++      const campo = modalTurma.querySelector('textarea');
++      const texto = campo.value.trim();
++      if (!texto) { modalTurma.querySelector('[data-erro]').textContent = 'Explique por que a nova turma é necessária.'; campo.focus(); return; }
++      enviarTurma(modalTurma._btn, texto, modalTurma.querySelector('[type=submit]'));
++    });
++  }
++  async function enviarTurma(btn, justificativa, botaoEnvio) {
++    const params = new URLSearchParams();
++    if (btn.dataset.etapa) params.set('etapa', btn.dataset.etapa);
++    if (UNIDADE) params.set('unidade_id', UNIDADE);
++    if (justificativa) params.set('justificativa', justificativa);
++    const alvo = botaoEnvio || btn;
++    alvo.disabled = true;
++    try {
++      const resp = await fetch(btn.dataset.url, {
++        method: 'POST',
++        headers: {
++          'X-CSRFToken': csrf(),
++          'X-Requested-With': 'XMLHttpRequest',
++          'Accept': 'application/json',
++          'Content-Type': 'application/x-www-form-urlencoded',
++        },
++        body: params.toString(),
++      });
++      if (resp.status === 403 || resp.redirected) { window.location.reload(); return; }
++      const data = await resp.json();
++      if (data.requer_autorizacao) { alvo.disabled = false; pedirAutorizacao(btn, data.message); return; }
++      if (!resp.ok || !data.ok) throw new Error(data.message || 'erro');
++      if (data.message) { try { sessionStorage.setItem('acTurmaMsg', data.message); } catch (e) {} }
++      window.location.reload();
++    } catch (err) {
++      alvo.disabled = false;
++      const msg = err.message && err.message !== 'erro' ? err.message : 'Não foi possível concluir a operação.';
++      if (botaoEnvio && modalTurma) modalTurma.querySelector('[data-erro]').textContent = msg;
++      else window.alert(msg);
++    }
++  }
+   document.querySelectorAll('.ac-turma-acao').forEach(function (btn) {
+     btn.addEventListener('click', async function () {
+       if (btn.dataset.windowLock === 'true') { window.location.reload(); return; }
++      if (btn.dataset.requerAutorizacao === 'true') { pedirAutorizacao(btn); return; }
++      if (btn.dataset.etapa) { enviarTurma(btn, ''); return; }
+       if (btn.dataset.confirmar && !window.confirm(btn.dataset.confirmar)) return;
+       const params = new URLSearchParams();
+       if (btn.dataset.etapa) params.set('etapa', btn.dataset.etapa);
+@@ -1444,8 +1554,8 @@
+ <script>
+ (function () {
+   'use strict';
+-  // Visão geral das matrizes: busca, filtros (eixo/turno/matriz/situação), modos de
+-  // visualização e eixos recolhíveis. Tudo no navegador, sobre os cartões já renderizados.
++  // Visão geral das matrizes: busca, filtros (eixo/turno/matriz/situação) e modos de
++  // visualização. Tudo no navegador, sobre os cartões já renderizados.
+   const raiz = document.getElementById('ahRoot');
+   if (!raiz) return;
+   const CHAVE = 'ahEstado';
+@@ -1455,9 +1565,8 @@
+   const eixos = Array.prototype.slice.call(raiz.querySelectorAll('.ah-eixo'));
+   const norm = function (s) { return (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); };
+   cards.forEach(function (c) { c.dataset.busca = norm(c.dataset.busca); });
+-  let estado = { modo: 'cards', recolhidos: [] };
++  let estado = { modo: 'cards' };
+   try { estado = Object.assign(estado, JSON.parse(sessionStorage.getItem(CHAVE) || '{}')); } catch (e) {}
+-  if (!Array.isArray(estado.recolhidos)) estado.recolhidos = [];
+   ['q', 'eixo', 'turno', 'matriz', 'sit'].forEach(function (k) {
+     if (estado[k] !== undefined && campos[k]) {
+       campos[k].value = estado[k];
+@@ -1466,7 +1575,7 @@
+   });
+ 
+   function guardar() {
+-    const e = { modo: estado.modo, recolhidos: estado.recolhidos };
++    const e = { modo: estado.modo };
+     Object.keys(campos).forEach(function (k) { e[k] = campos[k].value; });
+     try { sessionStorage.setItem(CHAVE, JSON.stringify(e)); } catch (x) {}
+   }
+@@ -1490,8 +1599,6 @@
+     eixos.forEach(function (s) {
+       const n = s.querySelectorAll('.ah-card:not(.ah-oculto)').length;
+       s.classList.toggle('ah-oculto', n === 0);
+-      const alvo = s.querySelector('.ah-n-vis');
+-      if (alvo) alvo.textContent = n;
+     });
+     el('ahContagem').textContent = visiveis + ' de ' + cards.length + ' matriz' + (cards.length === 1 ? '' : 'es');
+     el('ahVazio').style.display = visiveis === 0 ? 'block' : 'none';
+@@ -1508,36 +1615,6 @@
+     aplicar();
+   }
+ 
+-  function recolher(secao, recolhido) {
+-    const cab = secao.querySelector('.ah-eixo-cab');
+-    const corpo = secao.querySelector('.ah-eixo-corpo');
+-    cab.setAttribute('aria-expanded', recolhido ? 'false' : 'true');
+-    corpo.classList.toggle('ah-oculto', recolhido);
+-    const cod = secao.dataset.eixo;
+-    estado.recolhidos = estado.recolhidos.filter(function (x) { return x !== cod; });
+-    if (recolhido) estado.recolhidos.push(cod);
+-  }
+-
+-  function rotuloBotao() {
+-    const todosRecolhidos = eixos.every(function (s) { return s.querySelector('.ah-eixo-cab').getAttribute('aria-expanded') === 'false'; });
+-    el('ahExpandir').querySelector('span').textContent = todosRecolhidos ? 'Expandir eixos' : 'Recolher eixos';
+-    return todosRecolhidos;
+-  }
+-
+-  eixos.forEach(function (s) {
+-    recolher(s, estado.recolhidos.indexOf(s.dataset.eixo) !== -1);
+-    s.querySelector('.ah-eixo-cab').addEventListener('click', function () {
+-      recolher(s, this.getAttribute('aria-expanded') === 'true');
+-      rotuloBotao();
+-      guardar();
+-    });
+-  });
+-  el('ahExpandir').addEventListener('click', function () {
+-    const recolherTodos = !rotuloBotao();
+-    eixos.forEach(function (s) { recolher(s, recolherTodos); });
+-    rotuloBotao();
+-    guardar();
+-  });
+   raiz.querySelectorAll('.ah-modos button').forEach(function (b) {
+     b.addEventListener('click', function () { definirModo(b.dataset.modo); });
+   });
+@@ -1548,7 +1625,6 @@
+     Object.keys(campos).forEach(function (k) { campos[k].value = ''; });
+     aplicar();
+   });
+-  rotuloBotao();
+   definirModo(['cards', 'lista', 'periodos', 'pendencias'].indexOf(estado.modo) !== -1 ? estado.modo : 'cards');
+ })();
+ </script>
+diff --git a/project_root/templates/base.html b/project_root/templates/base.html
+index 181f336..211c96e 100644
+--- a/project_root/templates/base.html
++++ b/project_root/templates/base.html
+@@ -100,9 +100,21 @@
+                     <i class="ph ph-chalkboard-teacher"></i><span class="sb-label">Professores</span>
+                 </a>
+                 {% endif %}
+-                <a href="{% url 'alloc_curricular' %}" class="sb-link {% if 'alocacao-curricular' in request.path %}is-active{% endif %}">
+-                    <i class="ph ph-calendar-check"></i><span class="sb-label">Alocação</span>
+-                </a>
++                {% if 'alocacao-curricular' in request.path or request.resolver_match.namespace == 'horarios' %}{% firstof 'open' as sb_aloc_open %}{% endif %}
++                <div class="sb-group {% if sb_aloc_open %}is-open{% endif %}">
++                    <button type="button" class="sb-link sb-group-btn {% if sb_aloc_open %}is-parent{% endif %}" aria-expanded="{% if sb_aloc_open %}true{% else %}false{% endif %}" aria-controls="sbSubAlocacao" onclick="toggleSbGroup(this)">
++                        <i class="ph ph-calendar-check" aria-hidden="true"></i><span class="sb-label">Alocação</span>
++                        <i class="ph ph-caret-down sb-caret" aria-hidden="true"></i>
++                    </button>
++                    <div class="sb-sub" id="sbSubAlocacao" {% if not sb_aloc_open %}hidden{% endif %}>
++                        <a href="{% url 'alloc_curricular' %}" class="sb-link sb-sublink {% if 'alocacao-curricular' in request.path %}is-active{% endif %}" {% if 'alocacao-curricular' in request.path %}aria-current="page"{% endif %}>
++                            <span class="sb-label">Alocação Curricular</span>
++                        </a>
++                        <a href="{% url 'horarios:lista' %}" class="sb-link sb-sublink {% if request.resolver_match.namespace == 'horarios' %}is-active{% endif %}" {% if request.resolver_match.namespace == 'horarios' %}aria-current="page"{% endif %}>
++                            <span class="sb-label">Planejamento de horário</span>
++                        </a>
++                    </div>
++                </div>
+                 <a href="{% url 'extra_curricular:pendencia_list' %}" class="sb-link {% if 'extracurriculares' in request.path %}is-active{% endif %}">
+                     <i class="ph ph-books"></i><span class="sb-label">Extracurriculares</span>
+                 </a>
+@@ -437,6 +449,14 @@
+             document.getElementById('sidebarBackdrop').classList.toggle('active');
+         }
+ 
++        function toggleSbGroup(btn) {
++            const grupo = btn.parentElement;
++            const aberto = !grupo.classList.contains('is-open');
++            grupo.classList.toggle('is-open', aberto);
++            btn.setAttribute('aria-expanded', aberto ? 'true' : 'false');
++            document.getElementById(btn.getAttribute('aria-controls')).hidden = !aberto;
++        }
++
+         function closeMobileSidebar() {
+             document.getElementById('sidebar').classList.remove('sidebar-mobile-open');
+             document.getElementById('sidebarBackdrop').classList.remove('active');
+diff --git a/project_root/templates/core/prioridade1/solicitacoes_professor.html b/project_root/templates/core/prioridade1/solicitacoes_professor.html
+index 028a9e0..d573aaa 100644
+--- a/project_root/templates/core/prioridade1/solicitacoes_professor.html
++++ b/project_root/templates/core/prioridade1/solicitacoes_professor.html
+@@ -35,12 +35,12 @@
+     <div class="overflow-x-auto">
+       <table class="w-full min-w-[720px] border-collapse text-left stack-table">
+         <thead class="bg-slate-50 text-[11px] font-black uppercase tracking-wider text-slate-500">
+-          <tr><th scope="col" class="px-5 py-3">Professor</th><th scope="col" class="px-5 py-3">Tipo</th><th scope="col" class="px-5 py-3">Origem → Solicitante</th><th scope="col" class="px-5 py-3">Semestre</th><th scope="col" class="px-5 py-3">Situação</th><th scope="col" class="px-5 py-3">Data</th><th scope="col" class="px-5 py-3 text-right">Ação</th></tr>
++          <tr><th scope="col" class="px-5 py-3">Professor / turma</th><th scope="col" class="px-5 py-3">Tipo</th><th scope="col" class="px-5 py-3">Origem → Solicitante</th><th scope="col" class="px-5 py-3">Semestre</th><th scope="col" class="px-5 py-3">Situação</th><th scope="col" class="px-5 py-3">Data</th><th scope="col" class="px-5 py-3 text-right">Ação</th></tr>
+         </thead>
+         <tbody class="divide-y divide-slate-100 text-sm">
+           {% for solicitacao in solicitacoes %}
+           <tr class="transition-colors hover:bg-slate-50/70">
+-            <td class="px-5 py-3 font-bold text-slate-800" data-label="Professor">{{ solicitacao.nome_professor }}</td>
++            <td class="px-5 py-3 font-bold text-slate-800" data-label="Professor / turma">{{ solicitacao.titulo_exibicao }}</td>
+             <td class="px-5 py-3 text-slate-600" data-label="Tipo">{{ solicitacao.get_tipo_display }}</td>
+             <td class="px-5 py-3 text-slate-600" data-label="Origem → Solicitante">{% if solicitacao.unidade_origem %}<strong>{{ solicitacao.unidade_origem.sigla }}</strong> <span aria-hidden="true">→</span><span class="sr-only"> para </span> {% endif %}<strong>{{ solicitacao.unidade_solicitante.sigla }}</strong></td>
+             <td class="px-5 py-3 text-slate-600" data-label="Semestre">{{ solicitacao.semestre }}</td>
+@@ -51,7 +51,7 @@
+             <td class="px-5 py-3 text-right" data-label="Ação">
+               <div class="inline-flex flex-wrap items-center justify-end gap-2">
+                 <button type="button" onclick="abrirModal('modalSolicitacao{{ solicitacao.pk }}')" aria-haspopup="dialog" class="inline-flex items-center gap-1 rounded-lg {% if solicitacao.status == 'PENDENTE' %}bg-[#025c9f] text-white hover:bg-[#153e70]{% else %}border border-slate-200 text-slate-600 hover:bg-slate-50{% endif %} px-3 py-1.5 text-xs font-bold"><i class="ph ph-eye text-sm" aria-hidden="true"></i>{% if solicitacao.status == 'PENDENTE' %}Decidir{% else %}Ver{% endif %}</button>
+-                <button type="button" onclick="abrirModal('modalRemoverSolicitacao{{ solicitacao.pk }}')" aria-haspopup="dialog" aria-label="Remover solicitação de {{ solicitacao.nome_professor }}" class="inline-flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50"><i class="ph ph-trash text-sm" aria-hidden="true"></i>Remover</button>
++                <button type="button" onclick="abrirModal('modalRemoverSolicitacao{{ solicitacao.pk }}')" aria-haspopup="dialog" aria-label="Remover solicitação de {{ solicitacao.titulo_exibicao }}" class="inline-flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50"><i class="ph ph-trash text-sm" aria-hidden="true"></i>Remover</button>
+               </div>
+             </td>
+           </tr>
+@@ -76,10 +76,13 @@
+ <div id="modalSolicitacao{{ solicitacao.pk }}" class="modal-solicitacao hidden fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="modalSolicitacao{{ solicitacao.pk }}Titulo">
+   <div class="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+     <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-6 py-4">
+-      <div><h2 id="modalSolicitacao{{ solicitacao.pk }}Titulo" class="text-base font-black text-[#0b2a5b]">{{ solicitacao.nome_professor }}</h2><p class="text-xs text-slate-500">{{ solicitacao.get_tipo_display }} · {% if solicitacao.unidade_origem %}{{ solicitacao.unidade_origem.sigla }} → {% endif %}{{ solicitacao.unidade_solicitante.sigla }} · semestre {{ solicitacao.semestre }}</p></div>
++      <div><h2 id="modalSolicitacao{{ solicitacao.pk }}Titulo" class="text-base font-black text-[#0b2a5b]">{{ solicitacao.titulo_exibicao }}</h2><p class="text-xs text-slate-500">{{ solicitacao.get_tipo_display }} · {% if solicitacao.unidade_origem %}{{ solicitacao.unidade_origem.sigla }} → {% endif %}{{ solicitacao.unidade_solicitante.sigla }} · semestre {{ solicitacao.semestre }}</p></div>
+       <button type="button" onclick="fecharModal('modalSolicitacao{{ solicitacao.pk }}')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
+     </div>
+     <div class="space-y-3 overflow-y-auto px-6 py-4 text-sm text-slate-600">
++      {% if solicitacao.eh_turma %}
++      <p class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800"><strong>Abertura de turma adicional:</strong> {{ solicitacao.etapa }} da matriz {{ solicitacao.matriz.nome }}. Ao aprovar, a turma é criada automaticamente na {{ solicitacao.unidade_solicitante.sigla }}.</p>
++      {% endif %}
+       <p class="rounded-xl bg-slate-50 p-3"><strong class="text-slate-800">Justificativa:</strong> {{ solicitacao.justificativa }}</p>
+       <p class="text-xs text-slate-400">Solicitada por {{ solicitacao.solicitado_por.email }} em {{ solicitacao.criado_em|date:'d/m/Y H:i' }}.</p>
+       {% if solicitacao.motivo_decisao %}<p><strong class="text-slate-800">Decisão:</strong> {{ solicitacao.motivo_decisao }}</p>{% endif %}
+@@ -113,11 +116,11 @@
+       <button type="button" onclick="fecharModal('modalRemoverSolicitacao{{ solicitacao.pk }}')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
+     </div>
+     <div class="space-y-3 px-6 py-4 text-sm text-slate-600">
+-      <p>A solicitação de <strong class="text-slate-800">{{ solicitacao.nome_professor }}</strong> ({{ solicitacao.get_tipo_display|lower }}) enviada pela <strong class="text-slate-800">{{ solicitacao.unidade_solicitante.sigla }}</strong> será excluída da lista. Essa ação não pode ser desfeita.</p>
++      <p>A solicitação de <strong class="text-slate-800">{{ solicitacao.titulo_exibicao }}</strong> ({{ solicitacao.get_tipo_display|lower }}) enviada pela <strong class="text-slate-800">{{ solicitacao.unidade_solicitante.sigla }}</strong> será excluída da lista. Essa ação não pode ser desfeita.</p>
+       {% if solicitacao.status == 'PENDENTE' %}
+       <p class="rounded-xl bg-amber-50 p-3 text-xs text-amber-700">A unidade será avisada de que a solicitação foi removida.</p>
+       {% elif solicitacao.status == 'APROVADA' %}
+-      <p class="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">O que já foi feito com a aprovação (vínculo do professor à unidade ou cadastro) continua valendo.</p>
++      <p class="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">O que já foi feito com a aprovação (vínculo do professor à unidade, cadastro ou turma aberta) continua valendo.</p>
+       {% endif %}
+       <form method="post" action="{% url 'core:solicitacao_professor_remover' solicitacao.pk %}" class="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+         {% csrf_token %}
+diff --git a/project_root/templates/horarios/lista.html b/project_root/templates/horarios/lista.html
+new file mode 100644
+index 0000000..b30758c
+--- /dev/null
++++ b/project_root/templates/horarios/lista.html
+@@ -0,0 +1,165 @@
++{% extends 'base.html' %}
++
++{% block title %}Planejamento de horário — Harpia-DESUP{% endblock %}
++{% block header_title %}Planejamento de horário{% endblock %}
++
++{% block extra_head %}
++<style>
++  .pl { --az:#025c9f; --az-esc:#153e70; --bd:#e2e8f0; --mut:#64748b; color:#1e293b; }
++  .pl-topo { display:flex; flex-wrap:wrap; align-items:flex-end; gap:.75rem 1rem; background:#fff; border:1px solid var(--bd);
++             border-radius:1rem; padding:.9rem 1rem; box-shadow:0 1px 2px rgba(15,23,42,.05); margin-bottom:1rem; }
++  .pl-topo h2 { margin:0; font-size:1.15rem; font-weight:900; color:var(--az); }
++  .pl-topo p { margin:.15rem 0 0; font-size:.8rem; color:var(--mut); }
++  .pl-filtros { display:flex; flex-wrap:wrap; gap:.5rem; margin-left:auto; align-items:center; }
++  .pl-sel, .pl-busca input { border:1px solid #cbd5e1; border-radius:999px; background:#fff; padding:.5rem .9rem; font-size:.82rem;
++                             font-weight:600; color:#334155; outline:none; }
++  .pl-busca { position:relative; }
++  .pl-busca i { position:absolute; left:.75rem; top:50%; transform:translateY(-50%); color:#94a3b8; }
++  .pl-busca input { padding-left:2.1rem; width:min(260px,70vw); }
++  .pl-sel:focus, .pl-busca input:focus { border-color:var(--az); box-shadow:0 0 0 3px rgba(2,92,159,.12); }
++  .pl-eixos { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:1rem; align-items:start; }
++  .pl-eixo { min-width:0; background:#fff; border:1px solid var(--bd); border-radius:1rem; overflow:hidden; box-shadow:0 1px 2px rgba(15,23,42,.05); }
++  .pl-eixo > h3 { margin:0; display:flex; align-items:center; gap:.5rem; box-sizing:border-box; height:3.9rem; padding:.6rem 1rem;
++                  background:var(--az); color:#fff; font-size:1rem; font-weight:900; line-height:1.2; }
++  .pl-eixo > h3 span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
++  .pl-eixo-corpo { padding:.9rem; display:grid; grid-template-columns:minmax(0,1fr); gap:.7rem; }
++  .pl-card { min-width:0; box-sizing:border-box; height:17.25rem; border:1px solid var(--bd); border-radius:.9rem; padding:.9rem 1rem; display:flex; flex-direction:column; gap:.75rem; background:#fff; }
++  .pl-card:hover { border-color:#93c5fd; box-shadow:0 2px 8px rgba(2,92,159,.08); }
++  .pl-card.concluida { border-left:4px solid #10b981; } .pl-card.andamento { border-left:4px solid #025c9f; }
++  .pl-card-topo { display:flex; gap:.5rem; align-items:flex-start; justify-content:space-between; }
++  .pl-nome { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:2.5em;
++             font-size:1rem; font-weight:900; line-height:1.25; color:var(--az); text-decoration:none; }
++  .pl-nome:hover { color:var(--az-esc); text-decoration:underline; }
++  .pl-mod { margin:.2rem 0 0; font-size:.74rem; color:var(--mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
++  .pl-sit { flex-shrink:0; border-radius:999px; padding:.12rem .55rem; font-size:.66rem; font-weight:800; white-space:nowrap; }
++  .pl-sit.concluida { background:#d1fae5; color:#047857; } .pl-sit.andamento { background:#dbeafe; color:#1e40af; }
++  .pl-sit.nao_iniciada { background:#f1f5f9; color:#475569; }
++  .pl-tags { display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; font-size:.7rem; }
++  .pl-turno { border-radius:.4rem; padding:.05rem .45rem; font-size:.64rem; font-weight:900; text-transform:uppercase; letter-spacing:.04em;
++              border:1px solid #e2e8f0; background:#f1f5f9; color:#475569; }
++  .pl-turno.M { background:#fffbeb; color:#b45309; border-color:#fde68a; }
++  .pl-turno.T { background:#f0f9ff; color:#0369a1; border-color:#bae6fd; }
++  .pl-turno.N { background:#eef2ff; color:#4338ca; border-color:#c7d2fe; }
++  .pl-sigla { font-weight:700; color:#475569; }
++  .pl-grades { display:grid; grid-template-columns:repeat(3,1fr); gap:.35rem; }
++  .pl-grades span { min-width:0; display:flex; flex-direction:column; align-items:flex-start; border:1px solid #f1f5f9; background:#f8fafc; border-radius:.6rem; padding:.3rem .55rem; }
++  .pl-grades b { font-size:.95rem; font-weight:900; line-height:1.1; }
++  .pl-grades small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; font-size:.6rem; font-weight:800; text-transform:uppercase; letter-spacing:.05em; color:#94a3b8; }
++  .pl-prog-topo { display:flex; justify-content:space-between; font-size:.72rem; font-weight:700; color:var(--mut); margin-bottom:.3rem; }
++  .pl-prog-topo b { color:#1e293b; }
++  .pl-barra { height:8px; border-radius:999px; background:#f1f5f9; overflow:hidden; }
++  .pl-barra i { display:block; height:100%; border-radius:999px; background:var(--az); }
++  .pl-card.concluida .pl-barra i { background:#10b981; }
++  .pl-acoes { display:flex; gap:.5rem; margin-top:auto; }
++  .pl-a { flex:1 1 0; display:inline-flex; align-items:center; justify-content:center; gap:.35rem; border-radius:.7rem; padding:.5rem .7rem;
++          font-size:.78rem; font-weight:800; text-decoration:none; border:1px solid transparent; }
++  .pl-a.pri { background:var(--az); color:#fff; } .pl-a.pri:hover { background:var(--az-esc); }
++  .pl-a.sec { background:#fff; color:var(--az); border-color:#bfdbfe; flex:0 0 auto; } .pl-a.sec:hover { background:#eff6ff; }
++  .pl-vazio { background:#fff; border:1px dashed #cbd5e1; border-radius:1rem; padding:3rem 1rem; text-align:center; color:#94a3b8; }
++  .pl-vazio b { display:block; color:#475569; margin-bottom:.25rem; }
++  .pl-oculto { display:none !important; }
++</style>
++{% endblock %}
++
++{% block content %}
++<div class="pl">
++  <div class="pl-topo">
++    <div>
++      <h2>Grades de horário{% if unidade %} · {{ unidade.sigla }}{% endif %}</h2>
++      <p>Escolha a matriz para montar a grade semanal de cada turma. Período letivo {{ semestre }}.</p>
++    </div>
++    <div class="pl-filtros">
++      {% if eh_desup %}
++      <form method="get">
++        <label for="plUnidade" class="sr-only">Unidade</label>
++        <select id="plUnidade" name="unidade_id" class="pl-sel" onchange="this.form.submit()">
++          <option value="">Escolha a unidade</option>
++          {% for u in unidades %}
++          <option value="{{ u.id }}" {% if unidade and unidade.id == u.id %}selected{% endif %}>{{ u.nome }} ({{ u.sigla }})</option>
++          {% endfor %}
++        </select>
++      </form>
++      {% endif %}
++      {% if total_matrizes %}
++      <div class="pl-busca">
++        <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
++        <label for="plBusca" class="sr-only">Buscar matriz</label>
++        <input id="plBusca" type="search" placeholder="Buscar matriz ou curso…" autocomplete="off">
++      </div>
++      {% endif %}
++    </div>
++  </div>
++
++  {% if not unidade %}
++  <div class="pl-vazio">
++    <i class="ph ph-buildings" style="font-size:2.6rem" aria-hidden="true"></i>
++    <b>{% if eh_desup %}Escolha uma unidade{% else %}Seu usuário não está vinculado a uma unidade{% endif %}</b>
++    {% if eh_desup %}As matrizes da unidade aparecem aqui com o andamento das grades de horário.{% endif %}
++  </div>
++  {% elif not grupos %}
++  <div class="pl-vazio">
++    <i class="ph ph-file-text" style="font-size:2.6rem" aria-hidden="true"></i>
++    <b>Nenhuma matriz vigente nesta unidade</b>
++    Cadastre ou ative uma matriz curricular para planejar os horários.
++  </div>
++  {% else %}
++  <div class="pl-eixos" id="plEixos">
++    {% for g in grupos %}
++    <section class="pl-eixo" aria-label="{{ g.nome }}">
++      <h3 title="{{ g.nome }}"><i class="ph {% if g.codigo == 'SUPERIOR' %}ph-graduation-cap{% else %}ph-student{% endif %}" aria-hidden="true"></i><span>{{ g.nome }}</span></h3>
++      <div class="pl-eixo-corpo">
++        {% for c in g.cards %}
++        <article class="pl-card {{ c.situacao }}" data-busca="{{ c.nome }} {{ c.matriz.curso.sigla }} {{ c.matriz.curso.nome }} {{ c.modalidade_nome }}">
++          <div class="pl-card-topo">
++            <div style="min-width:0">
++              <a class="pl-nome" href="{% url 'horarios:planejamento' c.matriz.id %}?unidade_id={{ unidade.id }}">{{ c.nome }}</a>
++              <p class="pl-mod" title="{{ c.modalidade_nome }}">{{ c.modalidade_nome }}</p>
++            </div>
++            <span class="pl-sit {{ c.situacao }}">{% if c.situacao == 'concluida' %}Concluída{% elif c.situacao == 'andamento' %}Em andamento{% else %}Não iniciada{% endif %}</span>
++          </div>
++          <div class="pl-tags">
++            <span class="pl-turno {{ c.turno }}"><i class="ph ph-clock" aria-hidden="true"></i> {{ c.turno_nome }}</span>
++            {% if c.matriz.curso %}<span class="pl-sigla">{{ c.matriz.curso.sigla }}</span>{% endif %}
++          </div>
++          <div class="pl-grades" aria-label="Grades da matriz">
++            <span><b>{{ c.grades }}</b><small>Grade{{ c.grades|pluralize }}</small></span>
++            <span><b>{{ c.finalizadas }}</b><small>Finalizada{{ c.finalizadas|pluralize }}</small></span>
++            <span><b>{{ c.rascunhos }}</b><small>Rascunho{{ c.rascunhos|pluralize }}</small></span>
++          </div>
++          <div>
++            <div class="pl-prog-topo"><span>Tempos na grade</span><b>{{ c.distribuidos }}/{{ c.previstos }} · {{ c.percentual }}%</b></div>
++            <div class="pl-barra" role="progressbar" aria-label="Tempos distribuídos na grade" aria-valuenow="{{ c.percentual }}" aria-valuemin="0" aria-valuemax="100"><i style="width:{{ c.percentual }}%"></i></div>
++          </div>
++          <div class="pl-acoes">
++            <a class="pl-a pri" href="{% url 'horarios:planejamento' c.matriz.id %}?unidade_id={{ unidade.id }}"><i class="ph ph-calendar-dots" aria-hidden="true"></i>Abrir grade de horário</a>
++            <a class="pl-a sec" href="{% url 'alloc_curricular' %}?unidade_id={{ unidade.id }}&matriz_id={{ c.matriz.id }}" title="Ir para a alocação curricular desta matriz"><i class="ph ph-calendar-check" aria-hidden="true"></i>Alocação</a>
++          </div>
++        </article>
++        {% endfor %}
++      </div>
++    </section>
++    {% endfor %}
++  </div>
++  <div class="pl-vazio pl-oculto" id="plSemResultado"><b>Nenhuma matriz corresponde à busca.</b></div>
++  {% endif %}
++</div>
++{% endblock %}
++
++{% block extra_js %}
++<script>
++(function () {
++  'use strict';
++  var campo = document.getElementById('plBusca');
++  if (!campo) return;
++  var norm = function (s) { return (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); };
++  var cards = Array.prototype.slice.call(document.querySelectorAll('.pl-card'));
++  cards.forEach(function (c) { c.dataset.busca = norm(c.dataset.busca); });
++  campo.addEventListener('input', function () {
++    var q = norm(campo.value.trim()), visiveis = 0;
++    cards.forEach(function (c) { var ok = !q || c.dataset.busca.indexOf(q) >= 0; c.classList.toggle('pl-oculto', !ok); if (ok) visiveis++; });
++    document.querySelectorAll('.pl-eixo').forEach(function (s) { s.classList.toggle('pl-oculto', !s.querySelector('.pl-card:not(.pl-oculto)')); });
++    document.getElementById('plSemResultado').classList.toggle('pl-oculto', visiveis > 0);
++  });
++})();
++</script>
++{% endblock %}
+diff --git a/project_root/templates/horarios/planejamento.html b/project_root/templates/horarios/planejamento.html
+index 46e9b26..7e4fec9 100644
+--- a/project_root/templates/horarios/planejamento.html
++++ b/project_root/templates/horarios/planejamento.html
+@@ -2,7 +2,7 @@
+ {% load static %}
+ 
+ {% block title %}Planejamento de Horários — Harpia-DESUP{% endblock %}
+-{% block header_title %}Planejamento de Horários{% endblock %}
++{% block header_title %}Planejamento de horário{% endblock %}
+ 
+ {% block extra_head %}
+ <style>
+@@ -14,8 +14,6 @@
+   .hz button { font:inherit; cursor:pointer; }
+   .hz button:focus-visible, .hz [tabindex]:focus-visible, .hz select:focus-visible, .hz input:focus-visible
+     { outline:3px solid #f59e0b; outline-offset:1px; }
+-  .hz-sem-menu #sidebar, .hz-sem-menu #sidebarBackdrop { display:none !important; }
+-  .hz.hz-full { position:fixed; inset:0; z-index:60; background:#f8fafc; overflow:auto; padding:12px 16px; }
+   .hz-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; background:#fff; border:1px solid var(--bd);
+             border-radius:12px; padding:10px 12px; margin-bottom:10px; }
+   .hz-titulo { font-weight:800; color:var(--az); font-size:16px; margin-right:6px; }
+@@ -30,11 +28,36 @@
+   .hz-btn.ok { background:var(--ok); color:#fff; border-color:var(--ok); }
+   .hz-btn.sm { padding:3px 8px; font-size:12px; }
+   .hz-esp { flex:1 1 auto; }
+-  .hz-tabs { display:flex; flex-wrap:wrap; gap:4px; border-bottom:2px solid var(--bd); margin-bottom:10px; }
+-  .hz-tab { border:0; background:transparent; padding:8px 12px; font-weight:700; color:var(--mut); border-bottom:3px solid transparent;
+-            margin-bottom:-2px; display:inline-flex; gap:6px; align-items:center; }
+-  .hz-tab[aria-selected="true"] { color:var(--az); border-bottom-color:var(--az); }
+-  .hz-tab .hz-n { background:var(--er); color:#fff; border-radius:999px; padding:0 6px; font-size:11px; }
++  .hz-cab { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; background:#fff; border:1px solid var(--bd);
++            border-radius:14px; padding:10px 14px; margin-bottom:12px; box-shadow:0 1px 2px rgba(15,23,42,.05); }
++  .hz-voltar { flex-shrink:0; display:inline-flex; align-items:center; justify-content:center; width:36px; height:36px; border-radius:999px;
++               color:var(--mut); text-decoration:none; transition:background-color .12s, color .12s; }
++  .hz-voltar:hover { background:var(--az-cl); color:var(--az); } .hz-voltar i { font-size:18px; }
++  .hz-cab-nome { min-width:0; flex:1 1 260px; }
++  .hz-trilha { display:block; font-size:11px; font-weight:700; color:#94a3b8; }
++  .hz-cab-nome h2 { margin:0; display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; }
++  .hz-titulo { font-weight:900; color:var(--az); font-size:18px; line-height:1.2; }
++  .hz-cab-chips { display:flex; flex-wrap:wrap; gap:6px; }
++  .hz-cab-acoes { display:flex; gap:8px; margin-left:auto; }
++  .hz-exp-menu { position:absolute; right:0; top:100%; margin-top:4px; background:#fff; border:1px solid var(--bd); border-radius:10px;
++                 padding:6px; z-index:20; min-width:240px; box-shadow:0 8px 24px rgba(0,0,0,.15); }
++  .hz-exp-menu .hz-btn { width:100%; border:0; }
++  .hz-tabs { display:inline-flex; flex-wrap:wrap; gap:4px; padding:4px; background:#fff; border:1px solid var(--bd); border-radius:12px; margin-bottom:12px; }
++  .hz-tab { border:0; background:transparent; padding:7px 14px; border-radius:9px; font-weight:700; color:var(--mut);
++            display:inline-flex; gap:6px; align-items:center; }
++  .hz-tab:hover { color:var(--az); background:#f8fafc; }
++  .hz-tab[aria-selected="true"] { color:#fff; background:var(--az); }
++  .hz-ferr { display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:#fff; border:1px solid var(--bd);
++             border-radius:12px; padding:8px 12px; margin-bottom:10px; }
++  .hz-ferr .hz-sel { min-width:200px; font-weight:700; }
++  .hz-estado { font-size:12px; color:var(--mut); display:inline-flex; align-items:center; gap:5px; }
++  .hz-estado.er { color:var(--er); font-weight:700; } .hz-estado.am { color:#92400e; font-weight:700; } .hz-estado.ok { color:#166534; }
++  .hz-periodo { margin:16px 0 8px; display:flex; align-items:baseline; gap:8px; }
++  .hz-periodo:first-of-type { margin-top:4px; }
++  .hz-periodo h3 { margin:0; font-size:15px; font-weight:900; color:var(--tx); }
++  .hz-periodo span { font-size:12px; color:var(--mut); font-weight:600; }
++  .hz-card-acoes { display:flex; gap:6px; margin-top:auto; }
++  .hz-card-acoes .hz-btn { flex:1 1 auto; justify-content:center; }
+   .hz-sel, .hz-inp { border:1px solid var(--bd); border-radius:8px; padding:6px 8px; background:#fff; font-size:13px; min-width:0; }
+   .hz-lab { font-size:11px; font-weight:800; color:var(--mut); text-transform:uppercase; letter-spacing:.04em; }
+   .hz-resumo { display:flex; flex-wrap:wrap; gap:14px; align-items:center; background:#fff; border:1px solid var(--bd);
+@@ -88,23 +111,13 @@
+   .hz-conf { display:flex; gap:8px; align-items:flex-start; padding:6px 8px; border-radius:8px; margin-top:5px; font-size:13px; }
+   .hz-conf.er { background:var(--er-bg); } .hz-conf.am { background:var(--am-bg); } .hz-conf.pe { background:#f1f5f9; }
+   .hz-conf small { color:var(--mut); display:block; }
+-  .hz-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:10px; }
+-  .hz-card { background:#fff; border:1px solid var(--bd); border-radius:12px; padding:10px; display:flex; flex-direction:column; gap:7px; }
+-  .hz-card h3 { margin:0; font-size:14px; font-weight:800; color:var(--az); }
++  .hz-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); grid-auto-rows:1fr; gap:12px; }
++  .hz-card { background:#fff; border:1px solid var(--bd); border-radius:14px; padding:12px; display:flex; flex-direction:column; gap:9px; }
++  .hz-card:hover { border-color:#93c5fd; box-shadow:0 2px 8px rgba(2,92,159,.08); }
++  .hz-card h3 { margin:0; font-size:15px; font-weight:900; color:var(--az); line-height:1.25; }
++  .hz-card.fin { border-left:4px solid var(--ok); }
+   .hz-mini { display:grid; gap:2px; padding:5px; background:#f8fafc; border-radius:8px; border:1px solid var(--bd); }
+   .hz-mini i { display:block; height:9px; border-radius:2px; background:#e2e8f0; }
+-  .hz-kan { display:grid; grid-template-columns:repeat(3,minmax(220px,1fr)); gap:10px; }
+-  .hz-col { background:#f1f5f9; border:1px solid var(--bd); border-radius:12px; padding:8px; min-height:200px; }
+-  .hz-col.over { outline:3px dashed var(--az); }
+-  .hz-col h3 { margin:0 0 6px; font-size:13px; font-weight:800; display:flex; justify-content:space-between; }
+-  .hz-comp2 { display:grid; gap:6px; }
+-  .hz-comp-grid { display:grid; gap:10px; }
+-  .hz-heat { display:grid; border:1px solid var(--bd); border-radius:10px; overflow:hidden; background:#fff; }
+-  .hz-heat > div { padding:8px 4px; text-align:center; border-right:1px solid var(--bd); border-bottom:1px solid var(--bd); font-weight:700; }
+-  .hz-heat .hh { background:var(--az); color:#fff; } .hz-heat .ht { background:#f8fafc; }
+-  .hz-tab2 { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--bd); border-radius:10px; overflow:hidden; }
+-  .hz-tab2 th, .hz-tab2 td { padding:6px 8px; border-bottom:1px solid var(--bd); text-align:left; font-size:13px; }
+-  .hz-tab2 th { background:#f8fafc; font-size:12px; text-transform:uppercase; color:var(--mut); }
+   .hz-dgrid { display:grid; gap:1px; background:var(--bd); border:1px solid var(--bd); font-size:10px; }
+   .hz-dgrid > div { background:#fff; min-height:16px; padding:1px 2px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+   .hz-dgrid .x { background:repeating-linear-gradient(45deg,#fecaca,#fecaca 3px,#fff 3px,#fff 6px); }
+@@ -120,34 +133,32 @@
+   .hz-linha { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; margin-bottom:10px; }
+   .hz-linha > label { display:flex; flex-direction:column; gap:3px; }
+   .hz-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+-  @media (max-width: 900px) { .hz-editor { flex-direction:column; } .hz-painel { position:static; width:100%; flex-basis:auto; max-height:none; }
+-    .hz-kan { grid-template-columns:1fr; } }
+-  @media print { .hz-bar, .hz-tabs, .hz-painel, .hz-resumo .hz-btn { display:none !important; } }
++  @media (max-width: 900px) { .hz-editor { flex-direction:column; } .hz-painel { position:static; width:100%; flex-basis:auto; max-height:none; } }
++  @media print { .hz-cab, .hz-tabs, .hz-painel, .hz-ferr { display:none !important; } }
+ </style>
+ {% endblock %}
+ 
+ {% block content %}
+ <div id="hz" class="hz">
+   {% csrf_token %}
+-  <div class="hz-bar">
+-    <a class="hz-btn" href="{{ urls.alocacao }}"><i class="ph ph-arrow-left"></i> Alocação</a>
+-    <span class="hz-titulo" id="hz-titulo"></span>
+-    <span id="hz-chips" style="display:flex;flex-wrap:wrap;gap:6px"></span>
+-    <span class="hz-esp"></span>
+-    <div style="position:relative">
+-      <button type="button" class="hz-btn" id="hz-exp-btn" aria-haspopup="true" aria-expanded="false"><i class="ph ph-export"></i> Exportar</button>
+-      <div id="hz-exp-menu" hidden style="position:absolute;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid var(--bd);border-radius:10px;
+-           padding:6px;z-index:20;min-width:230px;box-shadow:0 8px 24px rgba(0,0,0,.15)">
+-        <a class="hz-btn sm" style="width:100%;border:0" id="hz-exp-xlsx-1" href="#"><i class="ph ph-file-xls"></i> Excel — grade atual</a>
+-        <a class="hz-btn sm" style="width:100%;border:0" id="hz-exp-xlsx-n" href="#"><i class="ph ph-file-xls"></i> Excel — todas as grades salvas</a>
+-        <a class="hz-btn sm" style="width:100%;border:0" id="hz-exp-pdf-1" href="#" target="_blank" rel="noopener"><i class="ph ph-file-pdf"></i> PDF / imprimir — grade atual</a>
+-        <a class="hz-btn sm" style="width:100%;border:0" id="hz-exp-pdf-n" href="#" target="_blank" rel="noopener"><i class="ph ph-printer"></i> PDF / imprimir — todas</a>
++  <header class="hz-cab">
++    <a class="hz-voltar" href="{{ voltar.url }}" title="{{ voltar.rotulo }}" aria-label="{{ voltar.rotulo }}"><i class="ph ph-arrow-left" aria-hidden="true"></i></a>
++    <div class="hz-cab-nome">
++      <span class="hz-trilha">Planejamento de horário · {{ unidade.sigla }}</span>
++      <h2><span class="hz-titulo" id="hz-titulo"></span><span id="hz-chips" class="hz-cab-chips"></span></h2>
++    </div>
++    <div class="hz-cab-acoes">
++      <div style="position:relative">
++        <button type="button" class="hz-btn" id="hz-exp-btn" aria-haspopup="true" aria-expanded="false"><i class="ph ph-export" aria-hidden="true"></i> Exportar</button>
++        <div id="hz-exp-menu" hidden class="hz-exp-menu">
++          <a class="hz-btn sm" id="hz-exp-xlsx-1" href="#"><i class="ph ph-file-arrow-up" aria-hidden="true"></i> Excel — grade atual</a>
++          <a class="hz-btn sm" id="hz-exp-xlsx-n" href="#"><i class="ph ph-file-arrow-up" aria-hidden="true"></i> Excel — todas as grades salvas</a>
++          <a class="hz-btn sm" id="hz-exp-pdf-1" href="#" target="_blank" rel="noopener"><i class="ph ph-file-pdf" aria-hidden="true"></i> PDF / imprimir — grade atual</a>
++          <a class="hz-btn sm" id="hz-exp-pdf-n" href="#" target="_blank" rel="noopener"><i class="ph ph-printer" aria-hidden="true"></i> PDF / imprimir — todas</a>
++        </div>
+       </div>
+     </div>
+-    <button type="button" class="hz-btn" id="hz-dens" title="Alternar modo compacto/confortável"><i class="ph ph-rows"></i> <span>Compacto</span></button>
+-    <button type="button" class="hz-btn" id="hz-menu" title="Recolher o menu lateral"><i class="ph ph-sidebar-simple"></i></button>
+-    <button type="button" class="hz-btn" id="hz-full" title="Tela ampliada"><i class="ph ph-arrows-out"></i></button>
+-  </div>
++  </header>
+ 
+   <div class="hz-tabs" role="tablist" aria-label="Modos de visualização" id="hz-tabs"></div>
+   <div id="hz-corpo"></div>
+@@ -178,9 +189,7 @@
+   };
+   var MODOS = [
+     ['geral', 'Visão geral', 'ph-squares-four'], ['grade', 'Grade semanal', 'ph-calendar-blank'],
+-    ['kanban', 'Kanban', 'ph-kanban'], ['comparar', 'Comparar', 'ph-columns'],
+-    ['calor', 'Mapa de calor', 'ph-fire'], ['docentes', 'Docentes', 'ph-chalkboard-teacher'],
+-    ['pendencias', 'Pendências', 'ph-warning-circle']
++    ['docentes', 'Docentes', 'ph-chalkboard-teacher']
+   ];
+   var CODIGOS_PREENCH = ['carga_incompleta', 'sem_professor'];
+   var T = D.tempos.slice().sort(function (a, b) { return a.numero - b.numero; });
+@@ -205,10 +214,8 @@
+   var S = {
+     modo: MODOS.some(function (m) { return m[0] === MODO0; }) ? MODO0 : 'geral',
+     atual: P[PLANO0] ? PLANO0 : (CHAVES.filter(function (k) { return PLANO0 && P[k].periodo === PLANO0; })[0] || CHAVES[0] || ''),
+-    qtd: 1, sel: null, docSel: {}, painel: lerPref('painel', 'aberto') === 'aberto', busca: '', filtro: 'todos', ordem: 'nome',
+-    geral: { busca: '', situacao: 'todos' }, comparar: CHAVES.slice(0, 2), calorEscopo: 'todos', calorMetrica: 'aulas',
+-    docBusca: '', drag: null, cache: {}, destinos: null, compacto: lerPref('densidade', 'confortavel') === 'compacto',
+-    kanbanBusy: false
++    qtd: 1, sel: null, docSel: {}, painel: lerPref('painel', 'aberto') === 'aberto', busca: '',
++    geral: { busca: '', situacao: 'todos' }, docBusca: '', drag: null, cache: {}, destinos: null, compacto: false
+   };
+   var timers = {};
+ 
+@@ -274,7 +281,6 @@
+   var nomeDoc = function (c, id) { var d = c.docentes.filter(function (x) { return x.id === id; })[0]; return d ? d.nome : ''; };
+   var impeditivos = function (p) { return p.conflitos.filter(function (c) { return c.nivel === 'impeditivo' && c.codigo !== 'carga_incompleta'; }); };
+   var alertas = function (p) { return p.conflitos.filter(function (c) { return c.nivel === 'alerta' && CODIGOS_PREENCH.indexOf(c.codigo) < 0; }); };
+-  var pendenciasPreench = function (p) { return p.conflitos.filter(function (c) { return CODIGOS_PREENCH.indexOf(c.codigo) >= 0; }); };
+ 
+   // ---------------------------------------------------------------- edição (undo/redo, salvar)
+   function snapshot(p) { return JSON.stringify(p.aulas); }
+@@ -398,73 +404,15 @@
+   }
+   function remover(p, aulaId) { mutar(p, function () { p.aulas = p.aulas.filter(function (a) { return a.id !== aulaId; }); }); }
+ 
+-  // ---------------------------------------------------------------- Kanban: distribuição real
+-  function melhorCelula(p, c, dst) {
+-    var cand = [];
+-    Object.keys(dst).forEach(function (k) { if (dst[k].cor === 'verde') cand.push(k); });
+-    if (!cand.length) return null;
+-    var minhas = p.aulas.filter(function (a) { return a.c === c.id; });
+-    var cargaDia = {}; p.aulas.forEach(function (a) { cargaDia[a.dia] = (cargaDia[a.dia] || 0) + 1; });
+-    var melhor = null, nota = -1e9;
+-    cand.forEach(function (k) {
+-      var par = k.split('-'), dia = +par[0], tid = +par[1], ti = T.map(function (t) { return t.id; }).indexOf(tid), pts = 0;
+-      minhas.forEach(function (a) {
+-        var ai = T.map(function (t) { return t.id; }).indexOf(a.t);
+-        if (a.dia === dia && Math.abs(ai - ti) === 1) pts += 50;        // junta tempos consecutivos
+-        else if (a.dia === dia) pts -= 20;                              // evita janelas no mesmo dia
+-      });
+-      pts -= (cargaDia[dia] || 0) * 2 + ti;                              // espalha pelos dias, cedo
+-      if (pts > nota) { nota = pts; melhor = { dia: dia, t: tid }; }
+-    });
+-    return melhor;
+-  }
+-  function distribuirAuto(p, cid, quantos) {
+-    var c = compDe(p, cid), did = docAtivo(p, c), feitos = 0;
+-    if (!PODE) { toast('Janela de entrega fechada.', 'er'); return Promise.resolve(); }
+-    S.kanbanBusy = true;
+-    function passo() {
+-      if (feitos >= quantos) return Promise.resolve();
+-      return obterDestinos(p, cid, did).then(function (dst) {
+-        var m = melhorCelula(p, c, dst); if (!m) return;
+-        mutar(p, function () { p.aulas.push({ id: ++seq, c: cid, d: did, dia: m.dia, t: m.t, sala: '' }); });
+-        feitos++; return passo();
+-      });
+-    }
+-    return passo().then(function () {
+-      S.kanbanBusy = false;
+-      if (feitos < quantos) toast('Só foi possível distribuir ' + feitos + ' de ' + quantos + ' tempo(s): não há horários livres sem conflito.', 'am');
+-      else toast(c.nome + ': tempos distribuídos.');
+-    }).catch(function (e) { S.kanbanBusy = false; toast(e.message, 'er'); });
+-  }
+-  function moverKanban(p, cid, destino) {
+-    var c = compDe(p, cid), n = alocados(p, cid);
+-    if (destino === 'nao') {
+-      if (!n) return;
+-      if (!window.confirm('Remover os ' + n + ' tempo(s) de "' + c.nome + '" da grade?')) return;
+-      mutar(p, function () { p.aulas = p.aulas.filter(function (a) { return a.c !== cid; }); });
+-    } else if (destino === 'total') {
+-      if (n >= c.previstos) return;
+-      distribuirAuto(p, cid, c.previstos - n);
+-    } else if (destino === 'parcial') {
+-      if (n === 0 && c.previstos > 1) distribuirAuto(p, cid, 1);
+-      else if (n >= c.previstos && c.previstos > 1) {
+-        var ultimas = p.aulas.filter(function (a) { return a.c === cid; }).slice(-1)[0];
+-        if (ultimas) remover(p, ultimas.id);
+-      } else toast('Este componente tem apenas ' + c.previstos + ' tempo(s): não há estado parcial.', 'am');
+-    }
+-  }
+-
+   // ---------------------------------------------------------------- renderização
+   function renderTopo() {
+     var m = D.matriz;
+     $('#hz-titulo').textContent = m.nome || 'Matriz';
+     $('#hz-chips').innerHTML =
+       '<span class="hz-chip">' + esc(m.eixo_nome) + '</span><span class="hz-chip">' + esc(m.turno_nome || 'Sem turno') + '</span>' +
+-      '<span class="hz-chip">' + esc(m.periodo_letivo) + '</span><span class="hz-chip cz">' + esc(m.unidade) + '</span>';
+-    var pend = CHAVES.reduce(function (s, k) { return s + impeditivos(P[k]).length; }, 0);
++      '<span class="hz-chip cz">' + esc(m.periodo_letivo) + '</span>';
+     $('#hz-tabs').innerHTML = MODOS.map(function (m2) {
+-      var extra = m2[0] === 'pendencias' && pend ? ' <span class="hz-n">' + pend + '</span>' : '';
+-      return '<button type="button" role="tab" class="hz-tab" data-modo="' + m2[0] + '" aria-selected="' + (S.modo === m2[0]) + '"><i class="ph ' + m2[2] + '"></i> ' + m2[1] + extra + '</button>';
++      return '<button type="button" role="tab" class="hz-tab" data-modo="' + m2[0] + '" aria-selected="' + (S.modo === m2[0]) + '"><i class="ph ' + m2[2] + '" aria-hidden="true"></i> ' + m2[1] + '</button>';
+     }).join('');
+     var p = plano();
+     var xl1 = $('#hz-exp-xlsx-1'), pd1 = $('#hz-exp-pdf-1');
+@@ -472,8 +420,6 @@
+     xl1.href = usaId ? URLS.xlsx_plano.replace('__ID__', p.plano_id) : '#'; xl1.style.opacity = usaId ? 1 : .45;
+     pd1.href = usaId ? URLS.imprimir_plano.replace('__ID__', p.plano_id) : '#'; pd1.style.opacity = usaId ? 1 : .45;
+     $('#hz-exp-xlsx-n').href = URLS.xlsx_matriz; $('#hz-exp-pdf-n').href = URLS.imprimir_matriz;
+-    $('#hz-dens span').textContent = S.compacto ? 'Confortável' : 'Compacto';
+-    root.classList.toggle('compacto', S.compacto);
+   }
+   function render() {
+     if (!CHAVES.length) {
+@@ -481,7 +427,7 @@
+       renderTopo(); return;
+     }
+     renderTopo();
+-    var fn = { geral: rGeral, grade: rGrade, kanban: rKanban, comparar: rComparar, calor: rCalor, docentes: rDocentes, pendencias: rPendencias }[S.modo];
++    var fn = { geral: rGeral, grade: rGrade, docentes: rDocentes }[S.modo];
+     corpo.innerHTML = fn();
+     if (S.modo === 'grade') marcarFlags();
+     if (S.modo === 'grade' && S.sel) pintarSelecao();
+@@ -491,7 +437,7 @@
+   function renderLeve() {
+     if (S.drag) return;
+     renderTopo();
+-    if (S.modo === 'grade') { var r = $('#hz-resumo'); if (r) r.outerHTML = htmlResumo(plano()); var l = $('#hz-conflitos'); if (l) l.outerHTML = htmlConflitos(plano()); marcarFlags(); }
++    if (S.modo === 'grade') { var r = $('#hz-estado'); if (r) r.outerHTML = htmlEstado(plano()); marcarFlags(); }
+     else render();
+   }
+ 
+@@ -502,14 +448,14 @@
+   }
+   function chipStatus(p) {
+     if (p.status === 'FINALIZADO') return '<span class="hz-chip ok"><i class="ph ph-check-circle"></i> Finalizada</span>';
+-    if (p.status === 'RASCUNHO') return '<span class="hz-chip am"><i class="ph ph-pencil-simple"></i> Rascunho</span>';
++    if (p.status === 'RASCUNHO') return '<span class="hz-chip am"><i class="ph ph-pencil-simple" aria-hidden="true"></i> Rascunho</span>';
+     return '<span class="hz-chip cz">Não iniciada</span>';
+   }
+   function chipConflitos(p) {
+     var i = impeditivos(p).length, a = alertas(p).length;
+-    if (!i && !a) return '<span class="hz-chip ok"><i class="ph ph-shield-check"></i> Sem conflitos</span>';
+-    return (i ? '<span class="hz-chip er"><i class="ph ph-x-circle"></i> ' + i + ' conflito(s)</span> ' : '') +
+-           (a ? '<span class="hz-chip am"><i class="ph ph-warning"></i> ' + a + ' alerta(s)</span>' : '');
++    if (!i && !a) return '';
++    return (i ? '<span class="hz-chip er"><i class="ph ph-x-circle" aria-hidden="true"></i> ' + i + ' conflito(s)</span> ' : '') +
++           (a ? '<span class="hz-chip am"><i class="ph ph-warning-circle" aria-hidden="true"></i> ' + a + ' alerta(s)</span>' : '');
+   }
+ 
+   // ---- Visão geral
+@@ -532,76 +478,57 @@
+     if (r.previstos && r.restantes === 0) return 'completo';
+     return 'pendente';
+   }
++  var tituloPlano = function (p) { return p.rotulo || p.periodo; };
+   function rGeral() {
+     var g = S.geral, q = g.busca.trim().toLowerCase();
+     var lista = CHAVES.map(function (k) { return P[k]; }).filter(function (p) {
+       if (q && rotuloPlano(p).toLowerCase().indexOf(q) < 0 && !p.componentes.some(function (c) { return c.nome.toLowerCase().indexOf(q) >= 0; })) return false;
+       return g.situacao === 'todos' || situacaoPlano(p) === g.situacao;
+     });
+-    var h = '<div class="hz-linha"><label><span class="hz-lab">Buscar período, turma ou componente</span><input class="hz-inp" data-acao="geral-busca" value="' + esc(g.busca) + '" placeholder="Ex.: 3º Período, Cálculo..."></label>' +
+-      '<label><span class="hz-lab">Situação</span><select class="hz-sel" data-acao="geral-sit">' +
+-      [['todos', 'Todas'], ['pendente', 'Em andamento'], ['conflito', 'Com conflito'], ['completo', 'Completas']].map(function (o) { return '<option value="' + o[0] + '"' + (g.situacao === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+-      '</select></label><span class="hz-esp"></span><span class="hz-chip">' + lista.length + ' de ' + CHAVES.length + ' grades</span></div>';
++    var h = '<div class="hz-ferr"><input class="hz-inp" style="flex:1 1 240px" data-acao="geral-busca" value="' + esc(g.busca) + '" placeholder="Buscar turma ou componente" aria-label="Buscar turma ou componente">' +
++      '<select class="hz-sel" style="min-width:0" data-acao="geral-sit" aria-label="Situação">' +
++      [['todos', 'Todas as situações'], ['pendente', 'Em andamento'], ['conflito', 'Com conflito'], ['completo', 'Completas']].map(function (o) { return '<option value="' + o[0] + '"' + (g.situacao === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
++      '</select><span class="hz-esp"></span><span class="hz-estado">' + lista.length + ' de ' + CHAVES.length + ' grade' + (CHAVES.length === 1 ? '' : 's') + '</span></div>';
+     if (!lista.length) return h + '<div class="hz-lista hz-vazio">Nenhuma grade corresponde ao filtro.</div>';
+-    h += '<div class="hz-cards">' + lista.map(function (p) {
+-      var r = Object.assign({}, p.resumo, resumoLocal(p));
+-      return '<article class="hz-card"><div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start"><h3>' + esc(rotuloPlano(p)) + '</h3>' + chipStatus(p) + '</div>' +
+-        miniGrade(p) +
+-        '<div class="hz-prog' + (r.percentual >= 100 ? ' ok' : '') + '" role="progressbar" aria-valuenow="' + r.percentual + '" aria-valuemin="0" aria-valuemax="100"><i style="width:' + Math.min(r.percentual, 100) + '%"></i></div>' +
+-        '<div style="display:flex;justify-content:space-between;font-size:12px"><span><b>' + r.distribuidos + '</b>/' + r.previstos + ' tempos</span><span>restam <b>' + r.restantes + '</b></span><b>' + r.percentual + '%</b></div>' +
+-        '<div>' + chipConflitos(p) + '</div>' +
+-        '<button type="button" class="hz-btn pri" data-abrir="' + esc(p.key) + '"><i class="ph ph-pencil-simple-line"></i> Abrir editor</button></article>';
+-    }).join('') + '</div>';
++    var grupos = [], porPeriodo = {};
++    lista.forEach(function (p) { if (!porPeriodo[p.periodo]) { porPeriodo[p.periodo] = []; grupos.push(p.periodo); } porPeriodo[p.periodo].push(p); });
++    grupos.forEach(function (per) {
++      var itens = porPeriodo[per];
++      h += '<div class="hz-periodo"><h3>' + esc(per) + '</h3><span>' + itens.length + ' turma' + (itens.length === 1 ? '' : 's') + '</span></div>';
++      h += '<div class="hz-cards">' + itens.map(cardGeral).join('') + '</div>';
++    });
+     return h;
+   }
++  function cardGeral(p) {
++    var r = Object.assign({}, p.resumo, resumoLocal(p));
++    var podeFinalizar = PODE && p.status !== 'FINALIZADO' && r.previstos && r.restantes === 0 && !impeditivos(p).length;
++    var acao2 = p.status === 'FINALIZADO'
++      ? '<button type="button" class="hz-btn" data-acao-plano="reabrir" data-plano="' + esc(p.key) + '"' + (PODE ? '' : ' disabled') + '><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i> Reabrir</button>'
++      : (podeFinalizar ? '<button type="button" class="hz-btn ok" data-acao-plano="finalizar" data-plano="' + esc(p.key) + '"><i class="ph ph-check-circle" aria-hidden="true"></i> Finalizar</button>' : '');
++    return '<article class="hz-card' + (p.status === 'FINALIZADO' ? ' fin' : '') + '"><div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start"><h3>' + esc(tituloPlano(p)) + '</h3>' + chipStatus(p) + '</div>' +
++      miniGrade(p) +
++      '<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--mut)"><span><b style="color:var(--tx)">' + r.distribuidos + '</b>/' + r.previstos + ' tempos</span><b style="color:var(--tx)">' + r.percentual + '%</b></div>' +
++      '<div class="hz-prog' + (r.percentual >= 100 ? ' ok' : '') + '" role="progressbar" aria-label="Tempos distribuídos" aria-valuenow="' + r.percentual + '" aria-valuemin="0" aria-valuemax="100"><i style="width:' + Math.min(r.percentual, 100) + '%"></i></div>' +
++      (chipConflitos(p) ? '<div>' + chipConflitos(p) + '</div>' : '') +
++      '<div class="hz-card-acoes"><button type="button" class="hz-btn pri" data-abrir="' + esc(p.key) + '"><i class="ph ph-pencil-simple" aria-hidden="true"></i> Abrir grade</button>' + acao2 + '</div></article>';
++  }
+ 
+   // ---- Grade semanal
+-  function htmlResumo(p) {
+-    var r = Object.assign({}, p.resumo, resumoLocal(p));
+-    var est = p.salvando ? '<span class="hz-chip cz"><i class="ph ph-circle-notch"></i> Salvando…</span>' :
+-      (p.erro ? '<span class="hz-chip er">Erro ao salvar</span>' :
+-        (p.dirty ? '<span class="hz-chip am">Alterações não salvas</span>' :
+-          (p.atualizado_em ? '<span class="hz-chip ok"><i class="ph ph-check"></i> Salvo ' + esc(p.atualizado_em) + '</span>' : '<span class="hz-chip cz">Nada salvo ainda</span>')));
+-    return '<div class="hz-resumo" id="hz-resumo">' +
+-      '<div class="hz-kpi"><span class="hz-lab">Período / turma</span>' + selectPlano(p) + '</div>' +
+-      '<div class="hz-kpi"><span class="hz-lab">Previstos</span><b>' + r.previstos + '</b></div>' +
+-      '<div class="hz-kpi"><span class="hz-lab">Distribuídos</span><b>' + r.distribuidos + '</b></div>' +
+-      '<div class="hz-kpi"><span class="hz-lab">Restantes</span><b>' + r.restantes + '</b></div>' +
+-      '<div class="hz-kpi" style="min-width:130px"><span class="hz-lab">Conclusão ' + r.percentual + '%</span><div class="hz-prog' + (r.percentual >= 100 ? ' ok' : '') + '"><i style="width:' + Math.min(r.percentual, 100) + '%"></i></div></div>' +
+-      '<div class="hz-kpi"><span class="hz-lab">Conflitos</span>' + chipConflitos(p) + '</div>' +
+-      '<span class="hz-esp"></span>' + est + chipStatus(p) + '</div>';
+-  }
+-  function htmlConflitos(p) {
+-    var imp = impeditivos(p), al = alertas(p), pe = pendenciasPreench(p);
+-    function item(c, cls, ic) {
+-      var d = c.dia ? diaPorId(c.dia) : null, t = c.tempo ? tempoPorId(c.tempo) : null;
+-      var meta = [c.componente_nome, c.docente_nome, c.matriz, c.periodo, c.turma, d ? d.nome : '', t ? t.numero + 'º tempo' : ''].filter(Boolean).map(esc).join(' · ');
+-      return '<div class="hz-conf ' + cls + '"' + (d && t ? ' data-foco="' + c.dia + '-' + c.tempo + '" style="cursor:pointer"' : '') + '><i class="ph ' + ic + '" style="font-size:18px"></i><div>' + esc(c.mensagem) + '<small>' + meta + '</small></div></div>';
+-    }
+-    var h = '<div class="hz-lista" id="hz-conflitos"><b>Validação da grade</b> ' + chipConflitos(p);
+-    if (!imp.length && !al.length && !pe.length) h += '<div class="hz-vazio" style="padding:10px">Tudo certo por aqui.</div>';
+-    imp.forEach(function (c) { h += item(c, 'er', 'ph-x-circle'); });
+-    al.forEach(function (c) { h += item(c, 'am', 'ph-warning'); });
+-    if (pe.length) { h += '<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:700">Pendências de preenchimento (' + pe.length + ')</summary>'; pe.forEach(function (c) { h += item(c, 'pe', 'ph-hourglass'); }); h += '</details>'; }
+-    return h + '</div>';
++  function htmlEstado(p) {
++    var cls = '', txt;
++    if (p.salvando) { txt = '<i class="ph ph-circle-notch" aria-hidden="true"></i> Salvando…'; }
++    else if (p.erro) { cls = 'er'; txt = 'Erro ao salvar'; }
++    else if (p.dirty) { cls = 'am'; txt = 'Alterações não salvas'; }
++    else if (p.atualizado_em) { cls = 'ok'; txt = '<i class="ph ph-check" aria-hidden="true"></i> Salvo ' + esc(p.atualizado_em); }
++    else { txt = 'Nada salvo ainda'; }
++    return '<span class="hz-estado ' + cls + '" id="hz-estado" role="status">' + txt + '</span>';
+   }
+   function filtrarComps(p) {
+     var q = S.busca.trim().toLowerCase();
+-    var l = p.componentes.filter(function (c) {
+-      if (q && c.nome.toLowerCase().indexOf(q) < 0 && (c.codigo || '').toLowerCase().indexOf(q) < 0 && !c.docentes.some(function (d) { return d.nome.toLowerCase().indexOf(q) >= 0; })) return false;
+-      var st = statusComp(p, c);
+-      switch (S.filtro) {
+-        case 'pendentes': return st === 'nao' || st === 'parcial' || st === 'excede';
+-        case 'obrigatorias': return c.obrigatorio;
+-        case 'optativas': return !c.obrigatorio;
+-        case 'sem_professor': return !c.tem_docente;
+-        default: return true;
+-      }
+-    });
+-    var ordem = { nome: function (a, b) { return a.nome.localeCompare(b.nome); },
+-      restantes: function (a, b) { return (b.previstos - alocados(p, b.id)) - (a.previstos - alocados(p, a.id)); },
+-      tipo: function (a, b) { return (b.obrigatorio - a.obrigatorio) || a.nome.localeCompare(b.nome); } }[S.ordem];
+-    return l.sort(ordem);
++    return p.componentes.filter(function (c) {
++      return !q || c.nome.toLowerCase().indexOf(q) >= 0 || (c.codigo || '').toLowerCase().indexOf(q) >= 0 ||
++        c.docentes.some(function (d) { return d.nome.toLowerCase().indexOf(q) >= 0; });
++    }).sort(function (a, b) { return a.nome.localeCompare(b.nome); });
+   }
+   function htmlComp(p, c) {
+     var n = alocados(p, c.id), rest = c.previstos - n, cc = cor(p, c.id), did = docAtivo(p, c);
+@@ -609,21 +536,17 @@
+       return '<button type="button" class="hz-doc' + (d.id === did ? ' on' : '') + '" data-doc="' + c.id + ':' + d.id + '" title="' + (c.docentes.length > 1 ? 'Usar este professor nas próximas alocações' : 'Professor do componente') + '">' + esc(d.nome.split(' ').slice(0, 2).join(' ')) + '</button>';
+     }).join('') : '<span class="hz-chip am">Sem professor</span>';
+     return '<div class="hz-comp' + (c.obrigatorio ? '' : ' opt') + (rest <= 0 ? ' completo' : '') + (S.sel && S.sel.c === c.id ? ' sel' : '') + '" draggable="true" tabindex="0" role="button" data-comp="' + c.id + '" aria-label="' + esc(c.nome + ': ' + n + ' de ' + c.previstos + ' tempos alocados') + '" style="border-left-color:' + cc.bd + '">' +
+-      '<div class="nome">' + esc(c.nome) + '</div><div class="meta"><span class="hz-chip ' + (c.obrigatorio ? '' : 'cz') + '">' + esc(c.tipo) + '</span>' + (c.regencia ? '<span class="hz-chip cz">Regência</span>' : '') + (c.codigo ? '<span>' + esc(c.codigo) + '</span>' : '') + '</div>' +
++      '<div class="nome">' + esc(c.nome) + '</div>' +
+       '<div class="meta">' + docs + '</div>' +
+-      '<div class="meta" style="margin-top:5px"><b style="color:' + (rest < 0 ? 'var(--er)' : (rest === 0 ? 'var(--ok)' : 'inherit') ) + '">' + n + '/' + c.previstos + ' tempos</b><span>' + (rest >= 0 ? 'restam ' + rest : 'excede ' + (-rest)) + '</span></div>' +
++      '<div class="meta" style="margin-top:5px;justify-content:space-between"><b style="color:' + (rest < 0 ? 'var(--er)' : (rest === 0 ? 'var(--ok)' : 'inherit')) + '">' + n + '/' + c.previstos + ' tempos</b><span>' + (rest >= 0 ? 'restam ' + rest : 'excede ' + (-rest)) + '</span></div>' +
+       '<div class="hz-prog' + (rest === 0 ? ' ok' : '') + '" style="margin-top:4px"><i style="width:' + Math.min(100, c.previstos ? 100 * n / c.previstos : 0) + '%"></i></div></div>';
+   }
+   function htmlPainel(p) {
+     var lista = filtrarComps(p);
+-    var h = '<aside class="hz-painel' + (S.painel ? '' : ' recolhido') + '" id="hz-painel" aria-label="Componentes disponíveis">' +
+-      '<div style="display:flex;justify-content:space-between;align-items:center"><b class="hz-painel-corpo">Componentes</b><button type="button" class="hz-btn sm" data-acao="painel" aria-label="Recolher ou expandir o painel" title="Recolher/expandir"><i class="ph ' + (S.painel ? 'ph-caret-left' : 'ph-caret-right') + '"></i></button></div>' +
+-      '<div class="hz-painel-corpo"><div class="hz-linha" style="margin:8px 0 0"><input class="hz-inp" style="flex:1 1 100%" data-acao="busca" value="' + esc(S.busca) + '" placeholder="Buscar componente ou professor" aria-label="Buscar componente">' +
+-      '<select class="hz-sel" data-acao="filtro" aria-label="Filtrar">' + [['todos', 'Todos'], ['pendentes', 'Com tempos a alocar'], ['obrigatorias', 'Obrigatórias'], ['optativas', 'Optativas'], ['sem_professor', 'Sem professor']].map(function (o) { return '<option value="' + o[0] + '"' + (S.filtro === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
+-      '<select class="hz-sel" data-acao="ordem" aria-label="Ordenar">' + [['nome', 'Ordem: nome'], ['restantes', 'Ordem: mais tempos restantes'], ['tipo', 'Ordem: tipo']].map(function (o) { return '<option value="' + o[0] + '"' + (S.ordem === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
+-      '<p style="font-size:11px;color:var(--mut);margin:6px 0 0">Arraste para a grade ou clique no componente e depois no horário. Solte um cartão da grade aqui para devolver os tempos.</p>' +
+-      (lista.length ? lista.map(function (c) { return htmlComp(p, c); }).join('') : '<div class="hz-vazio">Nenhum componente neste filtro.</div>') + '</div></aside>';
+-    return h;
++    return '<aside class="hz-painel' + (S.painel ? '' : ' recolhido') + '" id="hz-painel" aria-label="Componentes">' +
++      '<div style="display:flex;justify-content:space-between;align-items:center"><b class="hz-painel-corpo">Componentes</b><button type="button" class="hz-btn sm" data-acao="painel" aria-label="Recolher ou expandir o painel" title="Recolher/expandir"><i class="ph ' + (S.painel ? 'ph-arrow-left' : 'ph-arrow-right') + '" aria-hidden="true"></i></button></div>' +
++      '<div class="hz-painel-corpo"><input class="hz-inp" style="width:100%;margin-top:8px" data-acao="busca" value="' + esc(S.busca) + '" placeholder="Buscar componente ou professor" aria-label="Buscar componente">' +
++      (lista.length ? lista.map(function (c) { return htmlComp(p, c); }).join('') : '<div class="hz-vazio">Nenhum componente encontrado.</div>') + '</div></aside>';
+   }
+   function chipAula(p, a, idx, cel) {
+     var c = compDe(p, a.c), cc = cor(p, a.c);
+@@ -654,18 +577,11 @@
+   }
+   function rGrade() {
+     var p = plano();
+-    var barra = '<div class="hz-bar" style="margin-bottom:8px">' +
+-      '<button type="button" class="hz-btn" data-acao="desfazer"' + (p.undo.length && PODE ? '' : ' disabled') + '><i class="ph ph-arrow-u-up-left"></i> Desfazer</button>' +
+-      '<button type="button" class="hz-btn" data-acao="refazer"' + (p.redo.length && PODE ? '' : ' disabled') + '><i class="ph ph-arrow-u-up-right"></i> Refazer</button>' +
+-      '<span class="hz-lab" style="margin-left:6px">Tempos seguidos por alocação</span>' +
+-      [1, 2, 3, 4].map(function (n) { return '<button type="button" class="hz-btn sm' + (S.qtd === n ? ' pri' : '') + '" data-qtd="' + n + '" aria-pressed="' + (S.qtd === n) + '">' + n + '</button>'; }).join('') +
+-      '<span class="hz-esp"></span>' +
+-      '<button type="button" class="hz-btn" data-acao="salvar"' + (PODE ? '' : ' disabled') + '><i class="ph ph-floppy-disk"></i> Salvar rascunho</button>' +
+-      (p.status === 'FINALIZADO' ? '<button type="button" class="hz-btn" data-acao="reabrir"' + (PODE ? '' : ' disabled') + '><i class="ph ph-lock-key-open"></i> Reabrir</button>' :
+-        '<button type="button" class="hz-btn ok" data-acao="finalizar"' + (PODE ? '' : ' disabled') + '><i class="ph ph-check-circle"></i> Finalizar grade</button>') + '</div>';
+-    var leg = '<div class="hz-legenda" style="margin:6px 0"><span><i style="background:var(--ok-bg);border-color:var(--ok)"></i>Disponível</span><span><i style="background:var(--am-bg);border-color:var(--am)"></i>Requer verificação</span><span><i style="background:var(--er-bg);border-color:var(--er)"></i>Conflito impeditivo</span><span><i style="background:var(--cz-bg);border-color:#9ca3af"></i>Indisponível</span><span>Teclado: Enter coloca/abre, Esc limpa a seleção, Ctrl+Z / Ctrl+Y desfaz e refaz.</span></div>';
++    var barra = '<div class="hz-ferr"><label class="hz-sr" for="hz-sel-plano">Turma</label>' + selectPlano(p).replace('<select ', '<select id="hz-sel-plano" ') +
++      '<span class="hz-esp"></span>' + htmlEstado(p) +
++      '<button type="button" class="hz-btn pri" data-acao="salvar"' + (PODE ? '' : ' disabled') + '><i class="ph ph-floppy-disk" aria-hidden="true"></i> Salvar rascunho</button></div>';
+     if (!PODE) barra = '<div class="hz-lista" style="margin:0 0 8px;background:var(--am-bg)"><b>Somente leitura:</b> a janela de entrega está fechada para esta unidade.</div>' + barra;
+-    return htmlResumo(p) + barra + leg + '<div class="hz-editor">' + htmlPainel(p) + '<div class="hz-gradewrap">' + htmlGrade(p, !PODE) + htmlConflitos(p) + '</div></div>';
++    return barra + '<div class="hz-editor">' + htmlPainel(p) + '<div class="hz-gradewrap">' + htmlGrade(p, !PODE) + '</div></div>';
+   }
+   function marcarFlags() {
+     var p = plano(); if (!p) return;
+@@ -674,88 +590,11 @@
+       if (!c.dia || !c.tempo || CODIGOS_PREENCH.indexOf(c.codigo) >= 0) return;
+       var el = $('.hz-cel[data-cel="' + c.dia + '-' + c.tempo + '"]'); if (!el) return;
+       var f = el.querySelector('.flag'); var er = c.nivel === 'impeditivo';
+-      if (!f) { f = document.createElement('i'); f.className = 'flag ph ' + (er ? 'ph-x-circle er' : 'ph-warning am'); el.appendChild(f); }
++      if (!f) { f = document.createElement('i'); f.className = 'flag ph ' + (er ? 'ph-x-circle er' : 'ph-warning-circle am'); el.appendChild(f); }
+       else if (er) { f.className = 'flag ph ph-x-circle er'; }
+     });
+   }
+ 
+-  // ---- Kanban
+-  function rKanban() {
+-    var p = plano();
+-    var cols = { nao: [], parcial: [], total: [] };
+-    p.componentes.forEach(function (c) { var s = statusComp(p, c); cols[s === 'excede' ? 'total' : s].push(c); });
+-    var defs = [['nao', 'Não alocados', 'ph-circle'], ['parcial', 'Parcialmente alocados', 'ph-circle-half'], ['total', 'Totalmente alocados', 'ph-check-circle']];
+-    return htmlResumo(p) + '<p style="font-size:12px;color:var(--mut);margin:0 0 8px">Arrastar um componente para outra coluna <b>distribui ou remove tempos de verdade</b> na grade (os tempos são colocados nos horários livres sem conflito). Para escolher o horário exato, use a Grade semanal.' + (S.kanbanBusy ? ' <b>Distribuindo…</b>' : '') + '</p>' +
+-      '<div class="hz-kan">' + defs.map(function (d) {
+-        return '<section class="hz-col" data-col="' + d[0] + '" aria-label="' + d[1] + '"><h3><span><i class="ph ' + d[2] + '"></i> ' + d[1] + '</span><span class="hz-chip">' + cols[d[0]].length + '</span></h3>' +
+-          (cols[d[0]].length ? cols[d[0]].map(function (c) { return htmlComp(p, c).replace('draggable="true"', 'draggable="true" data-kan="1"'); }).join('') : '<div class="hz-vazio">Vazio</div>') + '</section>';
+-      }).join('') + '</div>';
+-  }
+-
+-  // ---- Comparar
+-  function rComparar() {
+-    var sel = S.comparar.filter(function (k) { return P[k]; });
+-    var h = '<div class="hz-linha"><span class="hz-lab">Grades a comparar</span>' + CHAVES.map(function (k) {
+-      return '<label style="flex-direction:row;align-items:center;gap:4px;font-size:13px"><input type="checkbox" data-cmp="' + esc(k) + '"' + (sel.indexOf(k) >= 0 ? ' checked' : '') + '> ' + esc(rotuloPlano(P[k])) + '</label>';
+-    }).join('') + '</div>';
+-    if (sel.length < 2) return h + '<div class="hz-lista hz-vazio">Marque duas ou mais grades para vê-las lado a lado, com os mesmos horários alinhados.</div>';
+-    // docente em duas grades no mesmo horário => destaque
+-    var ocup = {};
+-    sel.forEach(function (k) { P[k].aulas.forEach(function (a) { if (a.d) { var kk = a.d + '|' + a.dia + '|' + a.t; (ocup[kk] = ocup[kk] || {})[k] = (ocup[kk][k] || 0) + 1; } }); });
+-    var choques = Object.keys(ocup).filter(function (kk) { return Object.keys(ocup[kk]).length > 1; }).length;
+-    h += '<div style="margin-bottom:8px">' + (choques ? '<span class="hz-chip er">' + choques + ' horário(s) com o mesmo professor em mais de uma grade comparada</span>' : '<span class="hz-chip ok">Sem professor repetido no mesmo horário entre as grades</span>') + '</div>';
+-    h += '<div class="hz-scroll"><div class="hz-grade" style="grid-template-columns:50px 92px ' + sel.map(function () { return 'repeat(' + DIAS.length + ',minmax(86px,1fr))'; }).join(' ') + '">';
+-    h += '<div class="hz-h f1" style="grid-row:span 2">Tempo</div><div class="hz-h f2" style="grid-row:span 2;left:50px">Horário</div>' + sel.map(function (k) { return '<div class="hz-h" style="grid-column:span ' + DIAS.length + '">' + esc(rotuloPlano(P[k])) + '</div>'; }).join('');
+-    h += sel.map(function () { return DIAS.map(function (d) { return '<div class="hz-h" style="top:34px;font-size:11px">' + esc(d.curto) + '</div>'; }).join(''); }).join('');
+-    T.forEach(function (t) {
+-      h += '<div class="hz-t f1" style="left:0">' + t.numero + '</div><div class="hz-t f2" style="left:50px">' + esc(t.inicio) + '</div>';
+-      sel.forEach(function (k) {
+-        DIAS.forEach(function (d) {
+-          var aulas = P[k].aulas.filter(function (a) { return a.dia === d.id && a.t === t.id; });
+-          var choque = aulas.some(function (a) { return a.d && Object.keys(ocup[a.d + '|' + a.dia + '|' + a.t] || {}).length > 1; });
+-          h += '<div class="hz-cel" style="min-height:34px;' + (choque ? 'box-shadow:inset 0 0 0 2px var(--er);background:var(--er-bg)' : '') + '" data-abrir="' + esc(k) + '">' + aulas.map(function (a) {
+-            var cc = cor(P[k], a.c), c = compDe(P[k], a.c); return '<span class="hz-chipaula" style="cursor:pointer;background:' + cc.bg + ';border-color:' + cc.bd + ';color:' + cc.tx + '" title="' + esc((c ? c.nome : '') + ' — ' + (c ? nomeDoc(c, a.d) : '')) + '"><span class="nm">' + esc(c ? c.nome.slice(0, 14) : '?') + '</span></span>';
+-          }).join('') + '</div>';
+-        });
+-      });
+-    });
+-    return h + '</div></div><p style="font-size:12px;color:var(--mut)">Clique em uma célula para abrir aquela grade no editor. Compara períodos e turmas desta matriz; para outras matrizes, abra o planejamento delas.</p>';
+-  }
+-
+-  // ---- Mapa de calor
+-  function corCalor(v, max) { var t = max ? v / max : 0; return { bg: v ? 'rgba(2,92,159,' + (0.12 + 0.78 * t).toFixed(2) + ')' : '#fff', fg: t > 0.55 ? '#fff' : '#0f172a' }; }
+-  function rCalor() {
+-    var chaves = S.calorEscopo === 'todos' ? CHAVES : [S.calorEscopo];
+-    var met = S.calorMetrica;
+-    var mat = {}, max = 0, livres = 0, total = DIAS.length * T.length;
+-    DIAS.forEach(function (d) { T.forEach(function (t) {
+-      var v = 0;
+-      chaves.forEach(function (k) {
+-        var as = P[k].aulas.filter(function (a) { return a.dia === d.id && a.t === t.id; });
+-        v += met === 'aulas' ? (as.length ? 1 : 0) : as.length;
+-      });
+-      mat[d.id + '-' + t.id] = v; if (v > max) max = v; if (!v) livres++;
+-    }); });
+-    var h = '<div class="hz-linha"><label><span class="hz-lab">Escopo</span><select class="hz-sel" data-acao="calor-escopo"><option value="todos">Todos os períodos/turmas</option>' + CHAVES.map(function (k) { return '<option value="' + esc(k) + '"' + (S.calorEscopo === k ? ' selected' : '') + '>' + esc(rotuloPlano(P[k])) + '</option>'; }).join('') + '</select></label>' +
+-      '<label><span class="hz-lab">Medida</span><select class="hz-sel" data-acao="calor-metrica"><option value="aulas"' + (met === 'aulas' ? ' selected' : '') + '>Grades com aula no horário</option><option value="simult"' + (met === 'simult' ? ' selected' : '') + '>Componentes simultâneos</option></select></label>' +
+-      '<span class="hz-chip">Turno: ' + esc(D.matriz.turno_nome) + '</span><span class="hz-chip ok">' + livres + ' de ' + total + ' horários livres</span></div>';
+-    h += '<div class="hz-heat" style="grid-template-columns:90px repeat(' + DIAS.length + ',1fr)"><div class="hh">Horário</div>' + DIAS.map(function (d) { return '<div class="hh">' + esc(d.nome) + '</div>'; }).join('');
+-    T.forEach(function (t) {
+-      h += '<div class="ht">' + t.numero + 'º<br><small>' + esc(t.inicio) + '</small></div>';
+-      DIAS.forEach(function (d) { var v = mat[d.id + '-' + t.id], c = corCalor(v, max); h += '<div style="background:' + c.bg + ';color:' + c.fg + '" title="' + esc(d.nome + ' ' + t.numero + 'º tempo: ' + v) + '">' + v + '</div>'; });
+-    });
+-    h += '</div><div class="hz-legenda" style="margin:8px 0"><span>0</span><span style="display:inline-block;width:120px;height:12px;background:linear-gradient(90deg,#fff,rgba(2,92,159,.9));border:1px solid var(--bd)"></span><span>' + max + ' (máximo). Os números em cada célula são a medida escolhida.</span></div>';
+-    var porDia = DIAS.map(function (d) { return { d: d, n: T.reduce(function (s, t) { return s + mat[d.id + '-' + t.id]; }, 0) }; });
+-    var topo = porDia.slice().sort(function (a, b) { return b.n - a.n; })[0];
+-    h += '<p style="font-size:13px">' + (topo && topo.n ? 'Maior concentração: <b>' + esc(topo.d.nome) + '</b> (' + topo.n + ').' : 'Ainda não há aulas distribuídas.') + '</p>';
+-    h += '<table class="hz-tab2"><caption style="text-align:left;font-weight:800;padding:6px 0">Ocupação por período/turma (tempos usados por dia)</caption><thead><tr><th>Grade</th>' + DIAS.map(function (d) { return '<th>' + esc(d.curto) + '</th>'; }).join('') + '<th>Total</th><th>Ocupação</th></tr></thead><tbody>' + CHAVES.map(function (k) {
+-      var p = P[k], tot = 0;
+-      var cels = DIAS.map(function (d) { var n = {}; p.aulas.forEach(function (a) { if (a.dia === d.id) n[a.t] = 1; }); var v = Object.keys(n).length; tot += v; return '<td>' + v + '</td>'; }).join('');
+-      return '<tr><td><b>' + esc(rotuloPlano(p)) + '</b></td>' + cels + '<td>' + tot + '</td><td>' + (total ? Math.round(100 * tot / total) : 0) + '%</td></tr>';
+-    }).join('') + '</tbody></table>';
+-    return h;
+-  }
+-
+   // ---- Docentes
+   function dadosDocentes() {
+     var map = {};
+@@ -799,35 +638,6 @@
+     }).join('') + '</div><div class="hz-legenda" style="margin-top:8px"><span><i style="background:#bfdbfe"></i>Aula nesta matriz</span><span><i style="background:repeating-linear-gradient(45deg,#fecaca,#fecaca 3px,#fff 3px,#fff 6px)"></i>Aula em outra matriz/grade</span><span><i style="background:#e5e7eb"></i>Fora da disponibilidade</span></div>';
+   }
+ 
+-  // ---- Pendências
+-  function rPendencias() {
+-    var sem = [], parc = [], conf = [], semProf = [], inc = [];
+-    CHAVES.forEach(function (k) {
+-      var p = P[k];
+-      p.componentes.forEach(function (c) {
+-        var s = statusComp(p, c);
+-        if (c.previstos && s === 'nao') sem.push({ k: k, c: c });
+-        else if (s === 'parcial') parc.push({ k: k, c: c, n: alocados(p, c.id) });
+-        if (!c.tem_docente) semProf.push({ k: k, c: c });
+-      });
+-      impeditivos(p).concat(alertas(p)).forEach(function (x) { conf.push({ k: k, x: x }); });
+-      var r = Object.assign({}, p.resumo, resumoLocal(p));
+-      if (r.previstos && r.restantes > 0) inc.push({ k: k, r: r });
+-    });
+-    function bloco(titulo, ic, lista, linha) {
+-      return '<section class="hz-lista"><h3 style="margin:0 0 4px;font-weight:800"><i class="ph ' + ic + '"></i> ' + titulo + ' <span class="hz-chip">' + lista.length + '</span></h3>' +
+-        (lista.length ? lista.map(linha).join('') : '<div class="hz-vazio" style="padding:8px">Nada pendente. ✔</div>') + '</section>';
+-    }
+-    var ir = function (k, extra) { return '<button type="button" class="hz-btn sm" data-abrir="' + esc(k) + '"' + (extra || '') + '>Ir para a grade</button>'; };
+-    return '<div class="hz-comp-grid">' +
+-      bloco('Grades incompletas', 'ph-calendar-x', inc, function (i) { return '<div class="hz-conf pe"><div style="flex:1"><b>' + esc(rotuloPlano(P[i.k])) + '</b><small>' + i.r.distribuidos + '/' + i.r.previstos + ' tempos · faltam ' + i.r.restantes + ' (' + i.r.percentual + '%)</small></div>' + ir(i.k) + '</div>'; }) +
+-      bloco('Componentes sem horário definido', 'ph-hourglass', sem, function (i) { return '<div class="hz-conf pe"><div style="flex:1"><b>' + esc(i.c.nome) + '</b><small>' + esc(rotuloPlano(P[i.k])) + ' · ' + i.c.previstos + ' tempos previstos</small></div>' + ir(i.k) + '</div>'; }) +
+-      bloco('Tempos parcialmente distribuídos', 'ph-circle-half', parc, function (i) { return '<div class="hz-conf pe"><div style="flex:1"><b>' + esc(i.c.nome) + '</b><small>' + esc(rotuloPlano(P[i.k])) + ' · ' + i.n + '/' + i.c.previstos + ' tempos</small></div>' + ir(i.k) + '</div>'; }) +
+-      bloco('Conflitos de alocação', 'ph-x-circle', conf, function (i) { var x = i.x; return '<div class="hz-conf ' + (x.nivel === 'impeditivo' ? 'er' : 'am') + '"><div style="flex:1">' + esc(x.mensagem) + '<small>' + [x.componente_nome, x.docente_nome, x.matriz, x.periodo, x.turma].filter(Boolean).map(esc).join(' · ') + '</small></div>' + ir(i.k) + '</div>'; }) +
+-      bloco('Componentes sem professor', 'ph-user-minus', semProf, function (i) { return '<div class="hz-conf am"><div style="flex:1"><b>' + esc(i.c.nome) + '</b><small>' + esc(rotuloPlano(P[i.k])) + ' · aloque o docente na Alocação Curricular</small></div><a class="hz-btn sm" href="' + esc(URLS.alocacao) + '">Ir para a alocação</a></div>'; }) +
+-      '</div>';
+-  }
+-
+   // ---------------------------------------------------------------- detalhe da célula
+   function abrirDetalhe(k) {
+     var p = plano(), par = k.split('-'), dia = diaPorId(+par[0]), t = tempoPorId(+par[1]);
+@@ -856,6 +666,12 @@
+   root.addEventListener('click', function (e) {
+     var t = e.target;
+     var tab = t.closest('[data-modo]'); if (tab) { S.modo = tab.getAttribute('data-modo'); render(); return; }
++    var ap = t.closest('[data-acao-plano]');
++    if (ap) {
++      var pp = P[ap.getAttribute('data-plano')]; if (!pp) return;
++      if (ap.getAttribute('data-acao-plano') === 'finalizar') finalizar(pp); else reabrir(pp);
++      return;
++    }
+     var ab = t.closest('[data-abrir]'); if (ab) { S.atual = ab.getAttribute('data-abrir'); S.modo = 'grade'; S.sel = null; render(); window.scrollTo(0, 0); return; }
+     var q = t.closest('[data-qtd]'); if (q) { S.qtd = +q.getAttribute('data-qtd'); render(); return; }
+     var dc = t.closest('[data-doc]'); if (dc) { var par = dc.getAttribute('data-doc').split(':'); S.docSel[S.atual + ':' + par[0]] = +par[1]; if (S.sel && S.sel.c === +par[0]) S.sel.d = +par[1]; S.cache = {}; render(); e.stopPropagation(); return; }
+@@ -882,16 +698,9 @@
+   }
+   root.addEventListener('change', function (e) {
+     var a = e.target.getAttribute('data-acao'), v = e.target.value;
+-    if (e.target.getAttribute('data-cmp')) {
+-      var k = e.target.getAttribute('data-cmp'), i = S.comparar.indexOf(k);
+-      if (e.target.checked && i < 0) S.comparar.push(k); else if (!e.target.checked && i >= 0) S.comparar.splice(i, 1);
+-      render(); return;
+-    }
+     if (!a) return;
+     if (a === 'plano') { flushSeNecessario(); S.atual = v; S.sel = null; S.cache = {}; render(); }
+-    else if (a === 'filtro') { S.filtro = v; render(); } else if (a === 'ordem') { S.ordem = v; render(); }
+     else if (a === 'geral-sit') { S.geral.situacao = v; render(); }
+-    else if (a === 'calor-escopo') { S.calorEscopo = v; render(); } else if (a === 'calor-metrica') { S.calorMetrica = v; render(); }
+   });
+   root.addEventListener('input', function (e) {
+     var a = e.target.getAttribute('data-acao'); if (!a) return;
+@@ -912,7 +721,7 @@
+       obterDestinos(p, a.c, a.d, id).then(function (d) { if (S.drag) pintar(d); }).catch(function () { /* sem cores */ });
+     } else if (cp) {
+       var cid = +cp.getAttribute('data-comp'), c = compDe(p, cid);
+-      S.drag = { tipo: 'novo', c: cid, d: docAtivo(p, c), kan: cp.hasAttribute('data-kan') };
++      S.drag = { tipo: 'novo', c: cid, d: docAtivo(p, c) };
+       e.dataTransfer.setData('text/plain', 'comp:' + cid); e.dataTransfer.effectAllowed = 'copyMove';
+       if (S.modo === 'grade') obterDestinos(p, cid, S.drag.d).then(function (d) { if (S.drag) pintar(d); }).catch(function () { /* sem cores */ });
+     }
+@@ -920,20 +729,18 @@
+   root.addEventListener('dragend', function () { S.drag = null; $$('.hoverdrop,.over,.drop-remover').forEach(function (x) { x.classList.remove('hoverdrop', 'over', 'drop-remover'); }); limparPintura(); renderLeve(); });
+   root.addEventListener('dragover', function (e) {
+     if (!S.drag) return;
+-    var cel = e.target.closest('.hz-cel[data-cel]'), pn = e.target.closest('#hz-painel'), col = e.target.closest('.hz-col');
+-    if ((cel && S.modo === 'grade') || (pn && S.drag.tipo === 'mover') || (col && S.drag.kan)) {
++    var cel = e.target.closest('.hz-cel[data-cel]'), pn = e.target.closest('#hz-painel');
++    if ((cel && S.modo === 'grade') || (pn && S.drag.tipo === 'mover')) {
+       e.preventDefault(); e.dataTransfer.dropEffect = S.drag.tipo === 'mover' ? 'move' : 'copy';
+     }
+     $$('.hoverdrop').forEach(function (x) { if (x !== cel) x.classList.remove('hoverdrop'); }); if (cel) cel.classList.add('hoverdrop');
+-    $$('.hz-col.over').forEach(function (x) { if (x !== col) x.classList.remove('over'); }); if (col) col.classList.add('over');
+     if (pn) pn.classList.toggle('drop-remover', S.drag.tipo === 'mover');
+   });
+   root.addEventListener('drop', function (e) {
+     if (!S.drag) return;
+     e.preventDefault();
+-    var d = S.drag, p = plano(), cel = e.target.closest('.hz-cel[data-cel]'), pn = e.target.closest('#hz-painel'), col = e.target.closest('.hz-col');
++    var d = S.drag, p = plano(), cel = e.target.closest('.hz-cel[data-cel]'), pn = e.target.closest('#hz-painel');
+     S.drag = null; $$('.hoverdrop,.over,.drop-remover').forEach(function (x) { x.classList.remove('hoverdrop', 'over', 'drop-remover'); });
+-    if (S.modo === 'kanban' && col && d.tipo === 'novo') { limparPintura(); moverKanban(p, d.c, col.getAttribute('data-col')); return; }
+     if (pn && d.tipo === 'mover') { limparPintura(); remover(p, d.id); return; }
+     if (cel && S.modo === 'grade') {
+       var dia = +cel.getAttribute('data-dia'), t = +cel.getAttribute('data-t');
+@@ -963,10 +770,6 @@
+   $('#hz-exp-menu').addEventListener('click', function (e) {
+     var a = e.target.closest('a'); if (a && a.getAttribute('href') === '#') { e.preventDefault(); toast('Salve a grade ao menos uma vez para exportá-la.', 'am'); }
+   });
+-  $('#hz-dens').addEventListener('click', function () { S.compacto = !S.compacto; gravarPref('densidade', S.compacto ? 'compacto' : 'confortavel'); render(); });
+-  $('#hz-menu').addEventListener('click', function () { document.body.classList.toggle('hz-sem-menu'); gravarPref('sem_menu', document.body.classList.contains('hz-sem-menu') ? '1' : '0'); });
+-  $('#hz-full').addEventListener('click', function () { root.classList.toggle('hz-full'); document.body.style.overflow = root.classList.contains('hz-full') ? 'hidden' : ''; });
+-  if (lerPref('sem_menu', '0') === '1') document.body.classList.add('hz-sem-menu');
+   window.addEventListener('beforeunload', function (e) {
+     var sujo = CHAVES.some(function (k) { return P[k].dirty; });
+     if (sujo) { e.preventDefault(); e.returnValue = ''; }
+-- 
+2.43.0
+
