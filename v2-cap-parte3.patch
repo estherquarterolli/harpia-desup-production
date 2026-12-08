@@ -1,0 +1,170 @@
+From 57738b8bafaedbcbacd822b072056494a8806a96 Mon Sep 17 00:00:00 2001
+From: Esther Quarterolli
+ <115496105+estherquarterolli@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:04:29 -0300
+Subject: [PATCH] =?UTF-8?q?Planejamento=20de=20hor=C3=A1rio:=20submenu=20a?=
+ =?UTF-8?q?bre=20direto=20a=20Vis=C3=A3o=20geral,=20com=20seletor=20de=20m?=
+ =?UTF-8?q?atriz?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018GeofrZwcRjn7DYX6qZqQG
+---
+ project_root/apps/horarios/tests.py           | 12 +++++--
+ project_root/apps/horarios/views.py           | 36 +++++++++++++++++--
+ .../templates/horarios/planejamento.html      |  8 +++++
+ 3 files changed, 50 insertions(+), 6 deletions(-)
+
+diff --git a/project_root/apps/horarios/tests.py b/project_root/apps/horarios/tests.py
+index 17b098f..8ad1c77 100644
+--- a/project_root/apps/horarios/tests.py
++++ b/project_root/apps/horarios/tests.py
+@@ -312,6 +312,12 @@ class ListaPlanejamentoTests(BaseHorarios):
+     def test_coordenador_ve_as_matrizes_da_unidade(self):
+         self.client.force_login(self.coord)
+         resp = self.client.get(reverse('horarios:lista'))
++        # O submenu abre direto a Visão geral da matriz.
++        self.assertRedirects(
++            resp, reverse('horarios:planejamento', args=[self.matriz.pk]) + f'?unidade_id={self.unidade.pk}',
++            fetch_redirect_response=False,
++        )
++        resp = self.client.get(reverse('horarios:lista'), {'todas': '1'})
+         self.assertEqual(resp.status_code, 200)
+         self.assertContains(resp, 'Matriz Pedagogia')
+         card = resp.context['grupos'][0]['cards'][0]
+@@ -333,12 +339,12 @@ class ListaPlanejamentoTests(BaseHorarios):
+         self.client.force_login(desup)
+         resp = self.client.get(reverse('horarios:lista'))
+         self.assertContains(resp, 'Escolha uma unidade')
+-        resp = self.client.get(reverse('horarios:lista'), {'unidade_id': self.unidade.pk})
++        resp = self.client.get(reverse('horarios:lista'), {'unidade_id': self.unidade.pk, 'todas': '1'})
+         self.assertContains(resp, 'Matriz Pedagogia')
+ 
+     def test_menu_lateral_tem_o_submenu_de_alocacao(self):
+         self.client.force_login(self.coord)
+-        resp = self.client.get(reverse('horarios:lista'))
++        resp = self.client.get(reverse('horarios:lista'), {'todas': '1'})
+         self.assertContains(resp, 'sb-group is-open')
+         self.assertContains(resp, 'aria-expanded="true"')
+         self.assertContains(resp, reverse('alloc_curricular'))
+@@ -348,7 +354,7 @@ class ListaPlanejamentoTests(BaseHorarios):
+         self.client.force_login(self.coord)
+         url = reverse('horarios:planejamento', args=[self.matriz.pk])
+         resp = self.client.get(url)
+-        self.assertEqual(resp.context['voltar']['url'], reverse('horarios:lista') + f'?unidade_id={self.unidade.pk}')
++        self.assertEqual(resp.context['voltar']['url'], reverse('alloc_curricular') + f'?unidade_id={self.unidade.pk}')
+         resp = self.client.get(url, {'de': 'alocacao_matriz'})
+         self.assertIn(f'matriz_id={self.matriz.pk}', resp.context['voltar']['url'])
+ 
+diff --git a/project_root/apps/horarios/views.py b/project_root/apps/horarios/views.py
+index 441185c..f535a02 100644
+--- a/project_root/apps/horarios/views.py
++++ b/project_root/apps/horarios/views.py
+@@ -2,7 +2,7 @@ import json
+ 
+ from django.contrib.auth.mixins import LoginRequiredMixin
+ from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
+-from django.shortcuts import get_object_or_404
++from django.shortcuts import get_object_or_404, redirect
+ from django.urls import reverse
+ from django.utils import timezone
+ from django.views import View
+@@ -66,6 +66,29 @@ class ListaMatrizesView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
+     unidade em versão "grade de horários" (andamento das grades semanais)."""
+     template_name = 'horarios/lista.html'
+     allowed_profiles = PERFIS
++    CHAVE_SESSAO = 'horarios_ultima_matriz'
++
++    def get(self, request, *args, **kwargs):
++        # O submenu abre direto a Visão geral do planejamento (última matriz usada,
++        # ou a primeira da unidade). `?todas=1` mostra a lista de matrizes.
++        if not request.GET.get('todas'):
++            user = request.user
++            if user.perfil == 'COORDENADOR_UNIDADE' and not user.is_superuser:
++                unidade_id = user.unidade_id
++            else:
++                unidade_id = request.GET.get('unidade_id', '')
++                unidade_id = int(unidade_id) if str(unidade_id).isdigit() else None
++            if unidade_id:
++                matrizes = CurriculumMatrix.objects.filter(
++                    unidades__id=unidade_id, is_vigente=True
++                ).order_by('curso__nome', 'turno', 'nome').distinct()
++                ultima = request.session.get(self.CHAVE_SESSAO)
++                matriz = (matrizes.filter(pk=ultima).first() if ultima else None) or matrizes.first()
++                if matriz is not None:
++                    return redirect(
++                        reverse('horarios:planejamento', args=[matriz.pk]) + f'?unidade_id={unidade_id}'
++                    )
++        return super().get(request, *args, **kwargs)
+ 
+     def get_context_data(self, **kwargs):
+         context = super().get_context_data(**kwargs)
+@@ -103,6 +126,7 @@ class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
+ 
+             raise PermissionDenied('Sem permissão para planejar horários desta matriz.')
+         dados = services.montar_dados(matriz, unidade)
++        request.session[ListaMatrizesView.CHAVE_SESSAO] = matriz.pk
+         base = f'?unidade_id={unidade.pk}'
+         urls = {
+             'validar': reverse('horarios:validar', args=[matriz.pk]),
+@@ -115,7 +139,7 @@ class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
+             'xlsx_plano': reverse('horarios:xlsx_plano', args=[0]).replace('/0/', '/__ID__/'),
+             'imprimir_plano': reverse('horarios:imprimir_plano', args=[0]).replace('/0/', '/__ID__/'),
+             'alocacao': reverse('alloc_curricular') + f'?unidade_id={unidade.pk}&matriz_id={matriz.pk}',
+-            'lista': reverse('horarios:lista') + f'?unidade_id={unidade.pk}',
++            'lista': reverse('horarios:lista') + f'?unidade_id={unidade.pk}&todas=1',
+         }
+         # Voltar "para a aba anterior": a alocação (lista ou matriz) quando veio de
+         # lá; senão, a lista do Planejamento de horário.
+@@ -128,13 +152,19 @@ class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
+                 'rotulo': 'Voltar à Alocação Curricular',
+             }
+         else:
+-            voltar = {'url': urls['lista'], 'rotulo': 'Voltar ao Planejamento de horário'}
++            voltar = {
++                'url': reverse('alloc_curricular') + f'?unidade_id={unidade.pk}',
++                'rotulo': 'Voltar à Alocação Curricular',
++            }
+         context.update({
+             'matriz': matriz,
+             'unidade': unidade,
+             'dados': dados,
+             'urls': urls,
+             'voltar': voltar,
++            'matrizes_unidade': CurriculumMatrix.objects.filter(
++                unidades=unidade, is_vigente=True
++            ).order_by('curso__nome', 'turno', 'nome').distinct(),
+             'pode_editar': can_user_edit_within_window(request.user, unidade),
+             'modo_inicial': request.GET.get('modo', 'geral'),
+             'plano_inicial': request.GET.get('plano', ''),
+diff --git a/project_root/templates/horarios/planejamento.html b/project_root/templates/horarios/planejamento.html
+index a9e233b..e99f6fa 100644
+--- a/project_root/templates/horarios/planejamento.html
++++ b/project_root/templates/horarios/planejamento.html
+@@ -148,6 +148,13 @@
+       <h2><span class="hz-titulo" id="hz-titulo"></span><span id="hz-chips" class="hz-cab-chips"></span></h2>
+     </div>
+     <div class="hz-cab-acoes">
++      <label class="hz-sr" for="hz-troca-matriz">Trocar de matriz</label>
++      <select id="hz-troca-matriz" class="hz-sel" style="font-weight:700;max-width:260px" title="Trocar de matriz">
++        {% for m in matrizes_unidade %}
++        <option value="{% url 'horarios:planejamento' m.pk %}?unidade_id={{ unidade.pk }}" {% if m.pk == matriz.pk %}selected{% endif %}>{{ m.nome|default:m.curso.sigla }}{% if m.turno %} · {{ m.get_turno_display }}{% endif %}</option>
++        {% endfor %}
++        <option value="{{ urls.lista }}">Ver todas as matrizes…</option>
++      </select>
+       <div style="position:relative">
+         <button type="button" class="hz-btn" id="hz-exp-btn" aria-haspopup="true" aria-expanded="false"><i class="ph ph-export" aria-hidden="true"></i> Exportar</button>
+         <div id="hz-exp-menu" hidden class="hz-exp-menu">
+@@ -765,6 +772,7 @@
+   });
+ 
+   // barra superior
++  $('#hz-troca-matriz').addEventListener('change', function (e) { flushSeNecessario(); window.location.href = e.target.value; });
+   $('#hz-exp-btn').addEventListener('click', function (e) { var m = $('#hz-exp-menu'); m.hidden = !m.hidden; e.currentTarget.setAttribute('aria-expanded', String(!m.hidden)); });
+   document.addEventListener('click', function (e) { if (!e.target.closest('#hz-exp-btn') && !e.target.closest('#hz-exp-menu')) { var m = $('#hz-exp-menu'); if (m) m.hidden = true; } });
+   $('#hz-exp-menu').addEventListener('click', function (e) {
+-- 
+2.43.0
+

@@ -1,0 +1,56 @@
+From 523fd95ce9a4861823fe84191084b28704d1df21 Mon Sep 17 00:00:00 2001
+From: Esther Quarterolli
+ <115496105+estherquarterolli@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:46:07 -0300
+Subject: [PATCH] =?UTF-8?q?Menu=20lateral:=20submenu=20de=20Aloca=C3=A7?=
+ =?UTF-8?q?=C3=A3o=20recuado,=20com=20fundo=20e=20marcador=20pr=C3=B3prios?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018GeofrZwcRjn7DYX6qZqQG
+---
+ project_root/static/css/dashboard.css | 12 +++++++-----
+ project_root/templates/base.html      |  2 +-
+ 2 files changed, 8 insertions(+), 6 deletions(-)
+
+diff --git a/project_root/static/css/dashboard.css b/project_root/static/css/dashboard.css
+index c5e0a98..cd751c8 100644
+--- a/project_root/static/css/dashboard.css
++++ b/project_root/static/css/dashboard.css
+@@ -147,11 +147,13 @@ h1, h2, h3, h4, h5, h6, .font-black {
+ .sb-group.is-open .sb-caret { transform: rotate(180deg); }
+ .sb-sub[hidden] { display: none; }
+ .sb-link.is-parent { background: rgba(255, 255, 255, 0.06); }
+-.sb-sub { position: relative; margin: 0.15rem 0 0.25rem 1.45rem; padding-left: 0.85rem; border-left: 1px solid rgba(255, 255, 255, 0.18); }
+-.sb-sublink { padding: 0.45rem 0.7rem; font-size: 0.82rem; font-weight: 600; color: rgba(255, 255, 255, 0.82); }
+-.sb-sublink:hover { color: #fff; }
+-.sb-sublink.is-active { color: #fff; font-weight: 800; }
+-.sb-sublink.is-active::before { left: calc(-0.85rem - 2px); top: 22%; bottom: 22%; width: 3px; }
++.sb-sub { position: relative; margin: 0.25rem 0 0.4rem 0.9rem; padding: 0.3rem 0.3rem 0.3rem 0.55rem; background: rgba(0, 0, 0, 0.16); border-radius: 0.6rem; border-left: 2px solid rgba(255, 196, 0, 0.55); }
++.sb-sublink { gap: 0.55rem; padding: 0.42rem 0.6rem; font-size: 0.8rem; font-weight: 500; color: rgba(255, 255, 255, 0.72); }
++.sb-sublink::after { content: ""; order: -1; width: 6px; height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.4); flex-shrink: 0; }
++.sb-sublink:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
++.sb-sublink.is-active { color: #fff; font-weight: 800; background: rgba(255, 255, 255, 0.14); }
++.sb-sublink.is-active::after { background: #ffc400; }
++.sb-sublink.is-active::before { display: none; }
+ .sb-footer { padding: 0.75rem; border-top: 1px solid rgba(255, 255, 255, 0.10); }
+ .sb-logout { color: #fca5a5; }
+ .sb-logout:hover { background: rgba(127, 29, 29, 0.25); }
+diff --git a/project_root/templates/base.html b/project_root/templates/base.html
+index 211c96e..2f97350 100644
+--- a/project_root/templates/base.html
++++ b/project_root/templates/base.html
+@@ -6,7 +6,7 @@
+     {% load static %}
+     <title>{% block title %}HARPIA{% endblock %}</title>
+     <link rel="stylesheet" href="{% static 'css/tailwind.min.css' %}">
+-    <link rel="stylesheet" href="{% static 'css/dashboard.css' %}">
++    <link rel="stylesheet" href="{% static 'css/dashboard.css' %}?v=20261208b">
+     <link rel="stylesheet" href="{% static 'css/buttons.css' %}">
+     <script defer src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+     <script defer src="https://unpkg.com/htmx.org@1.9.10"></script>
+-- 
+2.43.0
+
