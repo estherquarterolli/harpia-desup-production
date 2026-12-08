@@ -1061,6 +1061,26 @@ class RetornoOrigemMixin:
         return ctx
 
 
+def _segmento_equipe(request, unidade):
+    """Aba da equipe diretiva (Ensino Superior ou CAP); CAP só existe em unidade que oferece CAP."""
+    segmento = (request.GET.get('segmento') or '').strip().upper()
+    if segmento == 'CAP' and unidade is not None and getattr(unidade, 'oferece_cap', False):
+        return 'CAP'
+    return 'SUPERIOR'
+
+
+def _abas_segmento(unidade, segmento_ativo, vigentes_por_segmento):
+    """Abas "Ensino Superior" / "CAP"; sem abas quando a unidade não oferece CAP."""
+    if unidade is None or not getattr(unidade, 'oferece_cap', False):
+        return []
+    return [
+        {'codigo': 'SUPERIOR', 'nome': 'Ensino Superior', 'icone': 'ph-graduation-cap',
+         'vigentes': vigentes_por_segmento.get('SUPERIOR', 0), 'ativa': segmento_ativo == 'SUPERIOR'},
+        {'codigo': 'CAP', 'nome': 'CAP', 'icone': 'ph-student',
+         'vigentes': vigentes_por_segmento.get('CAP', 0), 'ativa': segmento_ativo == 'CAP'},
+    ]
+
+
 class EquipeDiretivaDesupView(DesupPrioridade1Mixin, TemplateView):
     template_name = 'core/prioridade1/equipe_diretiva.html'
 
@@ -1084,8 +1104,10 @@ class EquipeDiretivaDesupView(DesupPrioridade1Mixin, TemplateView):
         historico = []
         historico_page_obj = None
         reducao_total = Decimal('0.00')
+        segmento_ativo = _segmento_equipe(self.request, unidade_selecionada)
+        vigentes_por_segmento = {}
         if unidade_selecionada:
-            cargos = list(TipoCargoDiretivo.objects.order_by('ordem', 'nome'))
+            cargos = list(TipoCargoDiretivo.objects.filter(segmento=segmento_ativo).order_by('ordem', 'nome'))
             opcoes = OpcoesOcupacaoEquipeDiretiva(unidade_selecionada)
             reducoes = dict(ConfiguracaoCargoDiretivoUnidade.objects.filter(
                 unidade=unidade_selecionada,
@@ -1095,7 +1117,7 @@ class EquipeDiretivaDesupView(DesupPrioridade1Mixin, TemplateView):
                 .select_related('cargo', 'professor', 'curso', 'curso__curso')
                 .order_by('-data_inicio', '-pk')
             )
-            historico_page_obj = Paginator(ocupacoes.filter(data_fim__lte=hoje), 15).get_page(
+            historico_page_obj = Paginator(ocupacoes.filter(data_fim__lte=hoje, cargo__segmento=segmento_ativo), 15).get_page(
                 self.request.GET.get('historico_page'),
             )
             historico = historico_page_obj.object_list
@@ -1104,6 +1126,9 @@ class EquipeDiretivaDesupView(DesupPrioridade1Mixin, TemplateView):
                 if ocupacao.vigente:
                     por_cargo.setdefault(ocupacao.cargo_id, []).append(ocupacao)
                     reducao_total += ocupacao.carga_reducao_horas
+                    vigentes_por_segmento[ocupacao.cargo.segmento] = (
+                        vigentes_por_segmento.get(ocupacao.cargo.segmento, 0) + 1
+                    )
             for cargo in cargos:
                 ocupantes = por_cargo.get(cargo.pk, [])
                 item = {
@@ -1140,8 +1165,10 @@ class EquipeDiretivaDesupView(DesupPrioridade1Mixin, TemplateView):
             'reducao_total': reducao_total,
             'unidades': Unidade.objects.filter(status=True).order_by('nome'),
             'filtro_unidade': unidade_id,
+            'segmento_ativo': segmento_ativo,
+            'abas_segmento': _abas_segmento(unidade_selecionada, segmento_ativo, vigentes_por_segmento),
             'retorno': (
-                f"{reverse_lazy('core:equipe_diretiva_desup')}?unidade_id={unidade_selecionada.pk}"
+                f"{reverse_lazy('core:equipe_diretiva_desup')}?unidade_id={unidade_selecionada.pk}&segmento={segmento_ativo}"
                 if unidade_selecionada
                 else reverse_lazy('core:equipe_diretiva_desup')
             ),
@@ -1938,7 +1965,8 @@ class EquipeDiretivaUnidadeView(UnidadePrioridade1Mixin, TemplateView):
         )
         # Paginação/busca HTMX do histórico não precisa reconstruir equipe e modais.
         filtro_q = self.request.GET.get('q', '').strip()
-        historico_qs = ocupacoes_qs.filter(data_fim__lte=hoje)
+        segmento_ativo = _segmento_equipe(self.request, unidade)
+        historico_qs = ocupacoes_qs.filter(data_fim__lte=hoje, cargo__segmento=segmento_ativo)
         if filtro_q:
             historico_qs = filtrar_contem(
                 historico_qs, filtro_q,
@@ -1983,6 +2011,7 @@ class EquipeDiretivaUnidadeView(UnidadePrioridade1Mixin, TemplateView):
         reducao_total = Decimal('0.00')
         alertas_em_sala = []
         vistos_alerta = set()
+        vigentes_por_segmento = {}
 
         for ocupacao in todas_ocupacoes:
             info_sala = mapa_sala.get(ocupacao.professor_id)
@@ -1991,8 +2020,12 @@ class EquipeDiretivaUnidadeView(UnidadePrioridade1Mixin, TemplateView):
             ocupacao.horas_sala = info_sala['horas_sala'] if info_sala else Decimal('0.00')
 
             if ocupacao.vigente:
-                por_cargo.setdefault(ocupacao.cargo_id, []).append(ocupacao)
+                vigentes_por_segmento[ocupacao.cargo.segmento] = vigentes_por_segmento.get(ocupacao.cargo.segmento, 0) + 1
                 reducao_total += ocupacao.carga_reducao_horas
+                if ocupacao.cargo.segmento != segmento_ativo:
+                    # Ocupantes da outra equipe contam no total da unidade, mas ficam na outra aba.
+                    continue
+                por_cargo.setdefault(ocupacao.cargo_id, []).append(ocupacao)
                 ocupacao.edit_form = OcupacaoEquipeDiretivaUnidadeForm(
                     instance=ocupacao,
                     unidade=unidade,
@@ -2020,7 +2053,7 @@ class EquipeDiretivaUnidadeView(UnidadePrioridade1Mixin, TemplateView):
 
         cargos = list(
             TipoCargoDiretivo.objects.filter(
-                Q(ativo=True) | Q(pk__in=por_cargo.keys())
+                Q(ativo=True) | Q(pk__in=por_cargo.keys()), segmento=segmento_ativo,
             ).order_by('ordem', 'nome')
         )
 
@@ -2051,6 +2084,8 @@ class EquipeDiretivaUnidadeView(UnidadePrioridade1Mixin, TemplateView):
             'composicao': composicao,
             'reducao_total': reducao_total,
             'alertas_em_sala': alertas_em_sala,
+            'segmento_ativo': segmento_ativo,
+            'abas_segmento': _abas_segmento(unidade, segmento_ativo, vigentes_por_segmento),
             'retorno': reverse_lazy('core:equipe_diretiva_unidade'),
         })
         return ctx

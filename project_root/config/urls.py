@@ -21,6 +21,7 @@ from apps.accounts.views import (
 )
 from apps.core.views import DashboardView, DashboardDesupView, DashboardUnidadeView, DashboardProfessoresPartialView
 from django.contrib.auth import views as auth_views
+from apps.extra_curricular.views import JustificativasListView
 from apps.allocations.views import AllocCurricularView, LiberarAlocacaoView, AprovarAlocacaoUnidadeView, DesfazerAprovacaoUnidadeView, AlocarDocenteComponenteView, QuantidadeTurmasComponenteView, BuscarProfessoresView, CriarTurmaCapView, DefinirRegenteTurmaView, RemoverTurmaCapView
 
 urlpatterns = [
@@ -90,6 +91,12 @@ urlpatterns = [
 
     # Atividades Extracurriculares (Alocação Extra-Curricular)
     path('extracurriculares/', include('apps.extra_curricular.urls', namespace='extra_curricular')),
+
+    # Planejamento de Horários (grade semanal integrada à alocação curricular)
+    path('horarios/', include('apps.horarios.urls', namespace='horarios')),
+
+    # Justificativas: item próprio do menu lateral (todas as justificativas enviadas)
+    path('justificativas/', JustificativasListView.as_view(), name='justificativas'),
 
     # Rota legada — redireciona para a nova lista de pendências
     path('extracurriculares-legado/', RedirectView.as_view(pattern_name='extra_curricular:pendencia_list', permanent=True), name='extracurricular_index'),

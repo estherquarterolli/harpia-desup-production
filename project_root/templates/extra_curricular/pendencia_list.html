@@ -1,8 +1,8 @@
 ﻿{% extends 'base.html' %}
 {% load static l10n %}
 
-{% block title %}Extracurriculares — Harpia-DESUP{% endblock %}
-{% block header_title %}Extracurriculares{% endblock %}
+{% block title %}{% if modo_justificativas %}Justificativas{% else %}Extracurriculares{% endif %} — Harpia-DESUP{% endblock %}
+{% block header_title %}{% if modo_justificativas %}Justificativas{% else %}Extracurriculares{% endif %}{% endblock %}
 
 {% block extra_head %}
 <style>
@@ -26,10 +26,10 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
 (COORDENADOR_UNIDADE; DESUP/superuser fazem bypass da janela).
 {% endcomment %}
 
-  {% include 'extra_curricular/_module_tabs.html' %}
+  {% if not modo_justificativas %}{% include 'extra_curricular/_module_tabs.html' %}{% endif %}
 
   <section class="extra-section-card">
-    <form id="extra-filter-form" method="get" action="{% url 'extra_curricular:pendencia_list' %}">
+    <form id="extra-filter-form" method="get" action="{{ url_lista }}">
       <input type="hidden" id="filter-aba" name="aba" value="{{ aba_ativa }}">
 
       {# Barra compacta: busca ampla + acesso aos filtros avançados. #}
@@ -38,7 +38,7 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
         <div class="relative min-w-0 flex-1">
           <input type="search" id="search-extracurricular" name="q" value="{{ q }}"
             placeholder="Pesquisar nesta aba..."
-            hx-get="{% url 'extra_curricular:pendencia_list' %}"
+            hx-get="{{ url_lista }}"
             hx-target="#pendencias-content"
             hx-select="#pendencias-content"
             hx-push-url="false"
@@ -93,7 +93,7 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
               </div>
             </div>
 
-            {% if not is_desup %}
+            {% if not is_desup or modo_justificativas %}
             <div>
               <label for="filter-status" class="mb-1.5 block text-xs font-black uppercase tracking-wide text-[#025c9f]">Status</label>
               <div class="relative">
@@ -120,8 +120,6 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
                   <option value="">Todos os tipos</option>
                   <option value="tcc" {% if justificativa_filtro == 'tcc' %}selected{% endif %}>Orientação de TCC</option>
                   <option value="extensao" {% if justificativa_filtro == 'extensao' %}selected{% endif %}>Atividade extensionista</option>
-                  <option value="reducao" {% if justificativa_filtro == 'reducao' %}selected{% endif %}>Redução de CH</option>
-                  <option value="licenca" {% if justificativa_filtro == 'licenca' %}selected{% endif %}>Licença</option>
                   {% if not is_desup %}<option value="sem_registro" {% if justificativa_filtro == 'sem_registro' %}selected{% endif %}>Sem registro</option>{% endif %}
                 </select>
                 <i class="ph ph-caret-down pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[#025c9f]"></i>
@@ -161,7 +159,7 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
           </div>
 
           <div class="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-            <a href="{% url 'extra_curricular:pendencia_list' %}?aba={{ aba_ativa }}"
+            <a href="{{ url_lista }}?aba={{ aba_ativa }}"
               class="inline-flex min-h-10 items-center justify-center rounded-xl px-4 py-2 text-sm font-bold text-slate-500 hover:bg-slate-200/70">Limpar filtros</a>
             <div class="flex flex-col-reverse gap-2 sm:flex-row">
               <button type="button" onclick="fecharFiltrosExtra()"
@@ -188,7 +186,10 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
   {% elif pendencias_data|length == 0 %}
   <div class="mt-4 flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white py-16 text-center">
     <i class="ph ph-check-circle mb-3 text-5xl text-emerald-300"></i>
-    {% if is_desup %}
+    {% if modo_justificativas %}
+      <p class="text-sm font-bold text-slate-600">Nenhuma justificativa enviada em {{ semestre }}</p>
+      <p class="mt-1 text-xs text-slate-400">As justificativas enviadas para análise aparecerão aqui.</p>
+    {% elif is_desup %}
       {% if aba_ativa == 'reprovados' %}
       <p class="text-sm font-bold text-slate-600">Nenhuma justificativa reprovada em {{ semestre }}</p>
       {% elif aba_ativa == 'aprovados' %}
@@ -199,7 +200,7 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
     {% elif aba_ativa == 'rascunhos' %}
     <p class="text-sm font-bold text-slate-600">Nenhum rascunho encontrado em {{ semestre }}</p>
     <p class="mt-1 text-xs text-slate-400">As justificativas iniciadas aparecerão nesta aba.</p>
-    {% elif aba_ativa == 'tcc' or aba_ativa == 'extensao' or aba_ativa == 'reducao' or aba_ativa == 'licenca' %}
+    {% elif aba_ativa == 'justificativas' or aba_ativa == 'tcc' or aba_ativa == 'extensao' %}
     <p class="text-sm font-bold text-slate-600">Nenhuma justificativa deste tipo enviada em {{ semestre }}</p>
     <p class="mt-1 text-xs text-slate-400">Os registros enviados para análise aparecerão nesta aba.</p>
     {% else %}
@@ -218,14 +219,14 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
           <i class="ph ph-list-checks text-lg" aria-hidden="true"></i>
         </span>
         <h3 class="text-sm font-black text-[#0b2a5b]">
-          {% if is_desup and aba_ativa == 'reprovados' %}Justificativas reprovadas
+          {% if modo_justificativas %}Justificativas enviadas
+          {% elif is_desup and aba_ativa == 'reprovados' %}Justificativas reprovadas
           {% elif is_desup and aba_ativa == 'aprovados' %}Justificativas aprovadas
           {% elif is_desup %}Pendentes de análise
           {% elif aba_ativa == 'rascunhos' %}Rascunhos da unidade
           {% elif aba_ativa == 'tcc' %}Orientações de TCC
           {% elif aba_ativa == 'extensao' %}Atividades extensionistas
-          {% elif aba_ativa == 'reducao' %}Reduções de CH
-          {% elif aba_ativa == 'licenca' %}Licenças
+          {% elif aba_ativa == 'justificativas' %}Justificativas enviadas
           {% else %}Docentes com Pendência (Semestre: {{ semestre }}){% endif %}
         </h3>
         <span class="inline-flex min-w-6 items-center justify-center rounded-full bg-red-50 px-2 py-0.5 text-xs font-black text-red-600">{{ total_pendencias }}</span>

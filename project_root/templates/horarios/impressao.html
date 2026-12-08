@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8">
+  <title>Grade de horários — Harpia-DESUP</title>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; color:#111; margin:0; background:#f1f5f9; }
+    .barra { position:sticky; top:0; background:#025c9f; color:#fff; padding:8px 14px; display:flex; gap:10px; align-items:center; }
+    .barra button { background:#fff; color:#025c9f; border:0; border-radius:6px; padding:6px 12px; font-weight:700; cursor:pointer; }
+    .pagina { background:#fff; max-width:1100px; margin:14px auto; padding:18px 22px; page-break-after:always; }
+    h1 { text-align:center; letter-spacing:.25em; font-size:17px; margin:0 0 4px; }
+    h2 { text-align:center; font-size:13px; margin:0 0 12px; font-weight:700; }
+    table { border-collapse:collapse; width:100%; table-layout:fixed; }
+    th, td { border:1px solid #444; padding:3px 5px; font-size:12px; vertical-align:middle; }
+    thead th { background:#025c9f; color:#fff; }
+    td.num { text-align:center; font-weight:700; width:48px; }
+    td.hor { text-align:center; color:#b91c1c; font-weight:700; width:96px; }
+    td.doc { background:#dce6f2; } td.comp { background:#dce6f2; font-weight:700; }
+    tr.par td.doc, tr.par td.comp { background:#a9c7e4; }
+    @media print {
+      body { background:#fff; } .barra { display:none; } .pagina { margin:0; padding:0; max-width:none; box-shadow:none; }
+      @page { size: A4 landscape; margin: 10mm; }
+      * { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    }
+  </style>
+</head>
+<body>
+  <div class="barra">
+    <button type="button" onclick="window.print()">Imprimir / Salvar como PDF</button>
+    <span>Na janela de impressão escolha “Salvar como PDF”. Orientação paisagem.</span>
+  </div>
+  {% for g in grades %}
+  <section class="pagina">
+    <h1>ALOCAÇÃO DE TURMAS {{ g.plano.ano_semestre }}</h1>
+    <h2>{{ g.plano.matriz.nome }} — {{ g.plano.periodo }}{% if g.plano.turma_rotulo %} — Turma {{ g.plano.turma_rotulo }}{% endif %} · {{ g.plano.unidade.sigla }} · Turno: {{ g.turno_nome }}</h2>
+    <table>
+      <thead>
+        <tr><th style="width:48px">Tempo</th><th style="width:96px">Horário</th>{% for d in g.dias %}<th>{{ d.1 }}</th>{% endfor %}</tr>
+      </thead>
+      <tbody>
+        {% for l in g.linhas %}
+        <tr class="{% if l.tempo.numero|divisibleby:2 %}par{% endif %}">
+          <td class="num" rowspan="2">{{ l.tempo.numero }}</td>
+          <td class="hor" rowspan="2">{{ l.tempo.inicio|time:"H:i" }} - {{ l.tempo.fim|time:"H:i" }}</td>
+          {% for cel in l.celulas %}<td class="doc">{% for a in cel %}{{ a.docente }}{% if not forloop.last %} / {% endif %}{% endfor %}&nbsp;</td>{% endfor %}
+        </tr>
+        <tr class="{% if l.tempo.numero|divisibleby:2 %}par{% endif %}">
+          {% for cel in l.celulas %}<td class="comp">{% for a in cel %}{{ a.componente }}{% if a.sala %} ({{ a.sala }}){% endif %}{% if not forloop.last %} / {% endif %}{% endfor %}&nbsp;</td>{% endfor %}
+        </tr>
+        {% empty %}
+        <tr><td colspan="{{ g.dias|length|add:2 }}">Os tempos de aula deste turno não estão configurados.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endfor %}
+</body>
+</html>

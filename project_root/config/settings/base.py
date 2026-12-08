@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     'apps.courses',
     'apps.professors',
     'apps.extra_curricular',
+    'apps.horarios',
 ]
 
 MIDDLEWARE = [

@@ -105,8 +105,13 @@ def _extracurricular_navigation_context(user, unidade, semestre, raw_data=None):
                 and item.get("status_token") != "rascunho"
                 and item.get("justificativa_token") == token
             )
-            for token in ("tcc", "extensao", "reducao", "licenca")
+            for token in ("tcc", "extensao")
         },
+        # Aba "Justificativas": todas as justificativas já enviadas, de qualquer tipo.
+        "nav_justificativas_count": sum(
+            1 for item in raw_data
+            if item.get("pendencia") and item.get("status_token") != "rascunho"
+        ),
         "nav_estagios_count": atividades_qs.count(),
     }
 
@@ -120,10 +125,19 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
     """
     allowed_profiles = ["COORDENADOR_UNIDADE", "DESUP"]
     template_name = "extra_curricular/pendencia_list.html"
+    # True na página "Justificativas" do menu lateral (fora do módulo extracurricular).
+    modo_justificativas = False
 
     def get(self, request):
         from apps.core.models import Unidade
         from apps.extra_curricular.services import get_pendencias_data
+
+        if not self.modo_justificativas and request.GET.get("aba", "").strip().lower() == "justificativas":
+            # Links antigos da aba: agora Justificativas é uma página própria do menu.
+            params = request.GET.copy()
+            params.pop("aba", None)
+            destino = reverse("justificativas")
+            return redirect(f"{destino}?{params.urlencode()}" if params else destino)
 
         user = request.user
         perfil = user.perfil
@@ -148,19 +162,22 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
         status_filtro = request.GET.get("status", "").strip().lower().replace(" ", "_")
         justificativa_filtro = request.GET.get("justificativa", "").strip().lower()
         aba_ativa = request.GET.get("aba", "pendencias").strip().lower()
+        if self.modo_justificativas:
+            aba_ativa = "justificativas"
         is_desup = perfil == "DESUP" or user.is_superuser
         from apps.professors.models import Professor
         vinculo = request.GET.get('vinculo', '') if is_desup else ''
-        if is_desup:
+        if self.modo_justificativas:
+            pass  # página "Justificativas": todas as enviadas, com filtro de status e tipo
+        elif is_desup:
             # Para a DESUP, o estado é definido exclusivamente pelas três abas.
             # Ignora URLs antigas com ?status= para não cruzar filtros incompatíveis.
             status_filtro = ""
             if aba_ativa not in {"pendencias", "reprovados", "aprovados"}:
                 aba_ativa = "pendencias"
         else:
-            if aba_ativa == "justificativas":  # URL antiga: todos os tipos enviados
-                aba_ativa = "pendencias"
-            if aba_ativa not in {"pendencias", "rascunhos", "tcc", "extensao", "reducao", "licenca"}:
+            # Licença e Redução de CH deixaram de ser abas; URLs antigas caem em Pendências.
+            if aba_ativa not in {"pendencias", "rascunhos", "tcc", "extensao"}:
                 aba_ativa = "pendencias"
 
         # Dados de pendência
@@ -190,7 +207,13 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
         # data-status das linhas (filtro instantâneo em JS). Antes cada camada usava
         # um vocabulário próprio e "Sem registro" nunca casava com 'sem_registro'.
         pendencias_data = raw_data
-        if is_desup:
+        if aba_ativa == "justificativas":
+            pendencias_data = [
+                item for item in pendencias_data
+                if item.get("pendencia")
+                and item.get("status_token") != "rascunho"
+            ]
+        elif is_desup:
             token_por_aba = {
                 "pendencias": "pendente",
                 "reprovados": "indeferido",
@@ -206,7 +229,7 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
                 item for item in pendencias_data
                 if item.get("status_token") == "rascunho"
             ]
-        elif aba_ativa in {"tcc", "extensao", "reducao", "licenca"}:
+        elif aba_ativa in {"tcc", "extensao"}:
             pendencias_data = [
                 item for item in pendencias_data
                 if item.get("pendencia")
@@ -311,6 +334,8 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
             "status_filtro": status_filtro,
             "justificativa_filtro": justificativa_filtro,
             "aba_ativa": aba_ativa,
+            "modo_justificativas": self.modo_justificativas,
+            "url_lista": reverse("justificativas") if self.modo_justificativas else reverse("extra_curricular:pendencia_list"),
             "rascunho_professor_ids": rascunho_professor_ids,
             "rascunhos_count": rascunhos_count,
         }
@@ -328,6 +353,11 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
             logging.getLogger(__name__).exception("Erro ao montar contexto de janela (extracurricular)")
             ctx.update({'window_fechada': False, 'window_aberta': True})
         return render(request, self.template_name, ctx)
+
+
+class JustificativasListView(PendenciaListView):
+    """Menu lateral "Justificativas": todas as justificativas enviadas, de qualquer tipo."""
+    modo_justificativas = True
 
 
 def _gerar_semestres():

@@ -1,0 +1,12 @@
+{% if abas_segmento %}
+<nav class="flex flex-wrap items-center gap-2" aria-label="Equipe diretiva por segmento" role="tablist">
+  {% for aba in abas_segmento %}
+  <a href="?{% if unidade_selecionada %}unidade_id={{ unidade_selecionada.pk }}&amp;{% endif %}segmento={{ aba.codigo }}" role="tab" aria-selected="{% if aba.ativa %}true{% else %}false{% endif %}"
+     class="inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-black transition {% if aba.ativa %}border-[#025c9f] bg-[#025c9f] text-white shadow-sm{% else %}border-slate-200 bg-white text-slate-600 hover:bg-slate-50{% endif %}">
+    <i class="ph {{ aba.icone }} text-lg" aria-hidden="true"></i>
+    {{ aba.nome }}
+    <span class="rounded-full px-2 py-0.5 text-xs {% if aba.ativa %}bg-white/20 text-white{% else %}bg-slate-100 text-slate-500{% endif %}">{{ aba.vigentes }}</span>
+  </a>
+  {% endfor %}
+</nav>
+{% endif %}

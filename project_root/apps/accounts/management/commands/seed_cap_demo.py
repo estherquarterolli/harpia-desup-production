@@ -191,6 +191,7 @@ class Command(BaseCommand):
                     )
 
         self._alocar(unidades, matrizes, professores)
+        self._equipe_diretiva(unidades, professores)
         self._janela()
         self._usuarios()
 
@@ -284,6 +285,41 @@ class Command(BaseCommand):
         ])
 
     # ── janela de entrega e usuários ───────────────────────────────────────────
+    def _equipe_diretiva(self, unidades, professores):
+        """Equipe diretiva separada em Ensino Superior e CAP (cargos e ocupantes de exemplo)."""
+        from apps.core.models import OcupacaoEquipeDiretiva, TipoCargoDiretivo
+
+        hoje = timezone.localdate()
+        cargos = [
+            ('Diretor(a) do CAP', TipoCargoDiretivo.SEGMENTO_CAP, 10),
+            ('Coordenador(a) pedagógico(a) do CAP', TipoCargoDiretivo.SEGMENTO_CAP, 20),
+            ('Orientador(a) educacional do CAP', TipoCargoDiretivo.SEGMENTO_CAP, 30),
+            ('Coordenador(a) de curso — Ensino Superior', TipoCargoDiretivo.SEGMENTO_SUPERIOR, 40),
+        ]
+        tipos = []
+        for nome, segmento, ordem in cargos:
+            tipo, _ = TipoCargoDiretivo.objects.get_or_create(
+                nome=nome, defaults={'segmento': segmento, 'ordem': ordem, 'carga_reducao_horas': 8},
+            )
+            if tipo.segmento != segmento:
+                tipo.segmento = segmento
+                tipo.save(update_fields=['segmento'])
+            tipos.append(tipo)
+        ids = [i for i, *_ in PROFESSORES]
+        for unidade, indices in ((unidades['ISERJ'], (0, 1, 2)), (unidades['ISEPAM'], (3, 4, 5))):
+            for tipo, indice in zip(tipos, indices):
+                professor = professores.get(ids[indice])
+                if professor is None:
+                    continue
+                self._tentar(
+                    f'equipe diretiva {tipo.nome}',
+                    OcupacaoEquipeDiretiva.objects.get_or_create,
+                    unidade=unidade, cargo=tipo, professor=professor,
+                    defaults={'data_inicio': hoje - timedelta(days=30),
+                              'carga_reducao_horas': tipo.carga_reducao_horas,
+                              'reducao_personalizada': False},
+                )
+
     def _janela(self):
         hoje = timezone.localdate()
         if JanelaEntrega.objects.filter(

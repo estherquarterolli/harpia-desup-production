@@ -130,9 +130,10 @@ class JanelaEntregaForm(JanelaEntregaValidacaoMixin, forms.ModelForm):
 class TipoCargoDiretivoForm(forms.ModelForm):
     class Meta:
         model = TipoCargoDiretivo
-        fields = ["nome", "carga_reducao_horas", "exige_curso", "permite_multiplos", "ativo"]
+        fields = ["nome", "segmento", "carga_reducao_horas", "exige_curso", "permite_multiplos", "ativo"]
         widgets = {
             "nome": forms.TextInput(attrs={"class": _INPUT_CSS}),
+            "segmento": forms.Select(attrs={"class": _SELECT_CSS}),
             "carga_reducao_horas": forms.NumberInput(attrs={"class": _INPUT_CSS, "min": "0", "max": "20", "step": "0.25"}),
             "exige_curso": forms.CheckboxInput(attrs={"class": "h-4 w-4 rounded"}),
             "permite_multiplos": forms.CheckboxInput(attrs={"class": "h-4 w-4 rounded"}),
@@ -144,7 +145,7 @@ class TipoCargoDiretivoUpdateForm(TipoCargoDiretivoForm):
     """A edição do catálogo não recebe a redução específica da unidade."""
 
     class Meta(TipoCargoDiretivoForm.Meta):
-        fields = ["nome", "exige_curso", "permite_multiplos", "ativo"]
+        fields = ["nome", "segmento", "exige_curso", "permite_multiplos", "ativo"]
 
 
 class TipoCargoDiretivoUnidadeForm(TipoCargoDiretivoUpdateForm):
@@ -166,7 +167,7 @@ class TipoCargoDiretivoUnidadeForm(TipoCargoDiretivoUpdateForm):
             'Esta redução vale somente para a unidade selecionada. '
             'Reduções individuais são preservadas.'
         )
-        self.order_fields(['nome', 'carga_reducao_unidade', 'exige_curso', 'permite_multiplos', 'ativo'])
+        self.order_fields(['nome', 'segmento', 'carga_reducao_unidade', 'exige_curso', 'permite_multiplos', 'ativo'])
 
 
 class OpcoesOcupacaoEquipeDiretiva:

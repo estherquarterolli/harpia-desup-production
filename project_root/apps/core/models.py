@@ -112,6 +112,21 @@ class TipoCargoDiretivo(models.Model):
         editable=False,
         verbose_name="Código interno",
     )
+    SEGMENTO_SUPERIOR = "SUPERIOR"
+    SEGMENTO_CAP = "CAP"
+    SEGMENTO_CHOICES = [
+        (SEGMENTO_SUPERIOR, "Ensino Superior"),
+        (SEGMENTO_CAP, "CAP"),
+    ]
+
+    segmento = models.CharField(
+        max_length=10,
+        choices=SEGMENTO_CHOICES,
+        default=SEGMENTO_SUPERIOR,
+        db_index=True,
+        verbose_name="Equipe",
+        help_text="Equipe diretiva do Ensino Superior ou do CAP (educação básica e técnica).",
+    )
     exige_curso = models.BooleanField(
         default=False,
         verbose_name="Cargo por curso",

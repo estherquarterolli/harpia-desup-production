@@ -48,19 +48,6 @@
       <span>Extensão</span>
     </a>
   </div>
-  <div class="extra-tab-card extra-tab-cyan {% if aba_ativa == 'reducao' %}is-active{% endif %}">
-    <a href="{% url 'extra_curricular:pendencia_list' %}?aba=reducao&amp;semestre={{ nav_semestre|urlencode }}{% if unidade_selecionada %}&amp;unidade_id={{ unidade_selecionada.pk }}{% endif %}" class="extra-tab-link" {% if aba_ativa == 'reducao' %}aria-current="page"{% endif %}>
-      <i class="ph ph-arrow-line-down extra-tab-icon" aria-hidden="true"></i>
-      <span>Redução de CH</span>
-    </a>
-  </div>
-  <div class="extra-tab-card extra-tab-indigo {% if aba_ativa == 'licenca' %}is-active{% endif %}">
-    <a href="{% url 'extra_curricular:pendencia_list' %}?aba=licenca&amp;semestre={{ nav_semestre|urlencode }}{% if unidade_selecionada %}&amp;unidade_id={{ unidade_selecionada.pk }}{% endif %}"
-       class="extra-tab-link" {% if aba_ativa == 'licenca' %}aria-current="page"{% endif %}>
-      <i class="ph ph-airplane-tilt extra-tab-icon" aria-hidden="true"></i>
-      <span>Licença</span>
-    </a>
-  </div>
   <div class="extra-tab-card extra-tab-emerald {% if aba_ativa == 'supervisao' %}is-active{% endif %}">
     <a href="{% url 'extra_curricular:supervisao_estagio' %}{% if unidade_selecionada %}?unidade_id={{ unidade_selecionada.pk }}{% endif %}" class="extra-tab-link" {% if aba_ativa == 'supervisao' %}aria-current="page"{% endif %}>
       <i class="ph ph-student extra-tab-icon" aria-hidden="true"></i>

@@ -16,6 +16,57 @@ from apps.core.services import build_window_lock_context, enforce_window_or_redi
 TURNO_PADRAO_ALOCACAO = 'M'
 
 
+# Ordem e rótulo dos grupos da grade de matrizes (nível de ensino).
+GRUPOS_ENSINO = [
+    ('INFANTIL', 'Educação Infantil'),
+    ('FUND_INICIAIS', 'Anos Iniciais'),
+    ('FUND_FINAIS', 'Anos Finais'),
+    ('ESPECIAL', 'Educação Especial'),
+    ('MEDIO', 'Ensino Médio'),
+    ('NORMAL', 'Curso Normal'),
+    ('TEC_INTEGRADO', 'Técnico integrado ao Ensino Médio'),
+    ('TEC_SUBSEQUENTE', 'Técnico subsequente'),
+    ('EJA', 'EJA'),
+    ('SUPERIOR', 'Ensino Superior'),
+]
+
+
+def _agrupar_cards(cards):
+    """Separa os cartões por nível de ensino, na ordem de GRUPOS_ENSINO."""
+    nomes = dict(GRUPOS_ENSINO)
+    por_grupo = {}
+    for card in cards:
+        por_grupo.setdefault(card['grupo'], []).append(card)
+    ordem = [c for c, _ in GRUPOS_ENSINO] + sorted(set(por_grupo) - set(nomes))
+    grupos = []
+    for codigo in ordem:
+        if codigo not in por_grupo:
+            continue
+        itens = por_grupo[codigo]
+        ofertados = sum(c['ofertados'] for c in itens)
+        preenchidos = sum(c['preenchidos'] for c in itens)
+        pendentes = sum(c['pendentes'] for c in itens)
+        grupos.append({
+            'codigo': codigo,
+            'nome': nomes.get(codigo, codigo),
+            'cards': itens,
+            'total': len(itens),
+            'completas': sum(1 for c in itens if c['completa']),
+            'ofertados': ofertados,
+            'preenchidos': preenchidos,
+            'pendentes': pendentes,
+            'percentual': _percentual_componentes(preenchidos, ofertados, pendentes),
+        })
+    return grupos
+
+
+def _percentual_componentes(preenchidos, ofertados, pendentes):
+    if ofertados <= 0:
+        return 100 if not pendentes else 0
+    percentual = round(preenchidos / ofertados * 100)
+    return 99 if pendentes and percentual == 100 else percentual
+
+
 def _semestre_atual():
     return services.semestre_atual()
 
@@ -102,9 +153,13 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
         # TODAS as unidades. Além de confuso, era o principal pico de memória/DOM.
         if not unidade_id:
             context.update({
+                'modo_matrizes': True,
+                'matrizes_cards': [],
                 'matrizes_data': [],
+                'matriz_selecionada': None,
                 'alocacao_curricular_preenchida': False,
                 'componentes_sem_docente': 0,
+                'outros_componentes_sem_docente': 0,
                 'alocacao_aprovada': False,
             })
             context.update(build_window_lock_context(
@@ -150,35 +205,41 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
             if services.componente_pendente(componente_unidade, componente_unidade.linhas_carregadas):
                 componentes_sem_docente += 1
 
-        paginator = Paginator(matrizes_vigentes, 3)
-        page_obj = paginator.get_page(self.request.GET.get('page'))
+        matriz_id_param = (self.request.GET.get('matriz_id') or '').strip()
+        matriz_selecionada = (
+            matrizes_vigentes.filter(pk=int(matriz_id_param)).first()
+            if matriz_id_param.isdigit() else None
+        )
 
-        cargos_diretivos = _cargos_diretivos_vigentes()
-        # CAP com professor único por turma (Infantil, Anos Iniciais, Especial): as
-        # turmas da unidade no semestre, com o(a) regente de cada uma.
-        turmas_por_matriz = {
-            matriz.pk: services.turmas_cap_da_matriz(matriz, unidade_selecionada)
-            for matriz in page_obj.object_list
-            if matriz.turma_unica and unidade_selecionada is not None
-        }
-        docentes_da_tela = {
-            linha.docente_id
-            for matriz in page_obj.object_list
-            for componente in matriz.componentes_carregados
-            for linha in componente.linhas_carregadas
-        } | {
-            turma.docente_regente_id
-            for turmas in turmas_por_matriz.values()
-            for turma in turmas
-        }
-        outras_unidades = _ids_de_outra_unidade(docentes_da_tela, unidade_id)
         matrizes_data = []
-        for matriz in page_obj.object_list:
-            turma_unica = matriz.turma_unica
-            for componente in matriz.componentes_carregados:
-                componente.pendente_alocacao = services.componente_pendente(
-                    componente, componente.linhas_carregadas
-                )
+        matrizes_cards = []
+        periodos_disponiveis = []
+        outros_componentes_sem_docente = componentes_sem_docente
+
+        if matriz_selecionada:
+            cargos_diretivos = _cargos_diretivos_vigentes()
+            turma_unica = matriz_selecionada.turma_unica
+            # CAP com professor único por turma (Infantil, Anos Iniciais, Especial): as
+            # turmas da unidade no semestre, com o(a) regente de cada uma.
+            turmas = (
+                services.turmas_cap_da_matriz(matriz_selecionada, unidade_selecionada)
+                if turma_unica and unidade_selecionada is not None else []
+            )
+            docentes_da_tela = {
+                linha.docente_id
+                for componente in matriz_selecionada.componentes_carregados
+                for linha in componente.linhas_carregadas
+            } | {turma.docente_regente_id for turma in turmas}
+            outras_unidades = _ids_de_outra_unidade(docentes_da_tela, unidade_id)
+            pendentes_matriz = 0
+            periodos_set = set()
+            for componente in matriz_selecionada.componentes_carregados:
+                pendente = services.componente_pendente(componente, componente.linhas_carregadas)
+                componente.pendente_alocacao = pendente
+                if pendente:
+                    pendentes_matriz += 1
+                if componente.periodo:
+                    periodos_set.add(componente.periodo)
                 for linha in componente.linhas_carregadas:
                     linha.cargo_diretivo = cargos_diretivos.get(linha.docente_id, '')
                     linha.outra_unidade = linha.docente_id in outras_unidades
@@ -189,32 +250,148 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
                     and componente.na_regencia
                     and any(linha.turma_id for linha in componente.linhas_carregadas)
                 )
+
+            outros_componentes_sem_docente = max(0, componentes_sem_docente - pendentes_matriz)
+            periodos_disponiveis = sorted(
+                periodos_set,
+                key=lambda p: (0, int(p)) if str(p).isdigit() else (1, str(p)),
+            )
             entrada = {
-                'matriz': matriz,
-                'componentes': matriz.componentes_carregados,
-                'rotulo_credito': matriz.rotulo_credito,
+                'matriz': matriz_selecionada,
+                'componentes': matriz_selecionada.componentes_carregados,
+                'rotulo_credito': matriz_selecionada.rotulo_credito,
                 'turma_unica': turma_unica,
             }
             if turma_unica:
-                entrada['etapas'] = services.etapas_da_matriz(matriz)
+                entrada['etapas'] = services.etapas_da_matriz(matriz_selecionada)
                 entrada['turmas'] = [
-                    _linha_turma(turma, cargos_diretivos, outras_unidades)
-                    for turma in turmas_por_matriz.get(matriz.pk, [])
+                    _linha_turma(turma, cargos_diretivos, outras_unidades) for turma in turmas
                 ]
-            matrizes_data.append(entrada)
+            matrizes_data = [entrada]
+            context['modo_matrizes'] = False
+            context['is_paginated'] = False
+        else:
+            from apps.courses.models import ClassGroup
 
+            # Sem paginação: as matrizes ficam separadas por nível de ensino (Anos
+            # Iniciais, Anos Finais, Ensino Superior…), então todas aparecem.
+            lista_matrizes = list(matrizes_vigentes)
+            # Turmas CAP (um regente por turma) das matrizes: uma só consulta.
+            ids_turma_unica = [m.pk for m in lista_matrizes if m.turma_unica]
+            turmas_resumo = {}
+            if ids_turma_unica and unidade_selecionada is not None:
+                for matriz_pk, regente_id in ClassGroup.objects.filter(
+                    matriz_curricular_id__in=ids_turma_unica,
+                    unidade=unidade_selecionada,
+                    ano_semestre=_semestre_atual(),
+                ).values_list('matriz_curricular_id', 'docente_regente_id'):
+                    total, com_regente = turmas_resumo.get(matriz_pk, (0, 0))
+                    turmas_resumo[matriz_pk] = (total + 1, com_regente + (1 if regente_id else 0))
+            for matriz in lista_matrizes:
+                componentes = matriz.componentes_carregados
+                qtd_total = len(componentes)
+                qtd_nao_oferecidos = sum(
+                    1 for c in componentes
+                    if c.status == MatrixComponent.StatusChoices.NAO_OFERECIDA
+                )
+                qtd_ofertados = qtd_total - qtd_nao_oferecidos
+                qtd_pendentes = sum(
+                    1 for c in componentes
+                    if services.componente_pendente(c, c.linhas_carregadas)
+                )
+                qtd_preenchidos = qtd_ofertados - qtd_pendentes
+                ha_total = sum(
+                    c.ha_semanal for c in componentes
+                    if c.status != MatrixComponent.StatusChoices.NAO_OFERECIDA
+                )
+                ha_alocada = sum(
+                    c.ha_semanal for c in componentes
+                    if c.status != MatrixComponent.StatusChoices.NAO_OFERECIDA
+                    and not services.componente_pendente(c, c.linhas_carregadas)
+                )
+                ch_total = sum(
+                    (c.carga_horaria or 0) for c in componentes
+                    if c.status != MatrixComponent.StatusChoices.NAO_OFERECIDA
+                )
+                # Resumo por período (modo "por período/turma" e "pendências" da visão geral).
+                por_periodo = {}
+                for c in componentes:
+                    if c.status == MatrixComponent.StatusChoices.NAO_OFERECIDA:
+                        continue
+                    item_periodo = por_periodo.setdefault(
+                        str(c.periodo or ''), {'total': 0, 'pendentes': 0}
+                    )
+                    item_periodo['total'] += 1
+                    if services.componente_pendente(c, c.linhas_carregadas):
+                        item_periodo['pendentes'] += 1
+                periodos_resumo = [
+                    {
+                        'periodo': chave,
+                        'rotulo': chave or 'Sem período',
+                        'total': dados['total'],
+                        'pendentes': dados['pendentes'],
+                        'preenchidos': dados['total'] - dados['pendentes'],
+                    }
+                    for chave, dados in sorted(
+                        por_periodo.items(),
+                        key=lambda kv: (0, int(kv[0])) if kv[0].isdigit() else (1, kv[0]),
+                    )
+                ]
+                if ha_total > 0:
+                    percentual = round((ha_alocada / ha_total) * 100)
+                    if qtd_pendentes > 0 and percentual == 100:
+                        percentual = 99
+                elif qtd_ofertados > 0:
+                    percentual = round((qtd_preenchidos / qtd_ofertados) * 100)
+                    if qtd_pendentes > 0 and percentual == 100:
+                        percentual = 99
+                elif qtd_total > 0:
+                    percentual = 100
+                else:
+                    percentual = 0
+                regras = matriz.regras_modalidade
+                total_turmas, turmas_com_regente = turmas_resumo.get(matriz.pk, (0, 0))
+                matrizes_cards.append({
+                    'matriz': matriz,
+                    'nome_exibicao': matriz.nome or (f'Matriz - {matriz.curso.sigla}' if matriz.curso_id else 'Matriz'),
+                    'turno_display': matriz.get_turno_display() if matriz.turno else 'Sem turno',
+                    'total_componentes': qtd_total,
+                    'ofertados': qtd_ofertados,
+                    'preenchidos': qtd_preenchidos,
+                    'pendentes': qtd_pendentes,
+                    'nao_oferecidos': qtd_nao_oferecidos,
+                    'ha_total': ha_total,
+                    'ha_alocada': ha_alocada,
+                    'ch_total': ch_total,
+                    'percentual': percentual,
+                    'completa': qtd_total > 0 and qtd_pendentes == 0,
+                    # CAP: "Tempos/sem" no lugar de "HA/sem" e quadro de turmas/regentes.
+                    'cap': regras.cap,
+                    'grupo': matriz.curso.modalidade if matriz.curso_id else 'SUPERIOR',
+                    'modalidade_nome': regras.nome,
+                    'rotulo_credito_curto': regras.rotulo_credito_curto,
+                    'turma_unica': matriz.turma_unica,
+                    'periodos': periodos_resumo,
+                    'total_turmas': total_turmas,
+                    'turmas_com_regente': turmas_com_regente,
+                })
+            context['modo_matrizes'] = True
+            grupos_cards = _agrupar_cards(matrizes_cards)
+            context['grupos_cards'] = grupos_cards
+            context['is_paginated'] = False
+
+        context['matrizes_cards'] = matrizes_cards
         context['matrizes_data'] = matrizes_data
+        context['matriz_selecionada'] = matriz_selecionada
+        context['periodos_disponiveis'] = periodos_disponiveis
         context['alocacao_curricular_preenchida'] = total_componentes > 0 and componentes_sem_docente == 0
         context['componentes_sem_docente'] = componentes_sem_docente
-        context['page_obj'] = page_obj
-        context['paginator'] = paginator
-        context['is_paginated'] = page_obj.has_other_pages()
-        context['querystring'] = f'unidade_id={unidade_id}'
+        context['outros_componentes_sem_docente'] = outros_componentes_sem_docente
 
         # Estado do botão "Aprovar Alocação": aprovado quando todas as matrizes da
         # unidade (que têm CourseUnit) já têm o consolidado APROVADO no semestre.
         alocacao_aprovada = False
-        if unidade_id and matrizes_data:
+        if unidade_id and matrizes_vigentes.exists():
             from apps.allocations.models import AlocacaoCurricular
             from apps.courses.models import CourseUnit
             semestre = _semestre_atual()

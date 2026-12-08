@@ -17,8 +17,10 @@
   (COORDENADOR_UNIDADE; DESUP/superuser fazem bypass da janela).
   {% endcomment %}
 
-  <!-- Topo: Filtros -->
+  <!-- Topo: Filtros (a unidade do coordenador não precisa de seletor nem de caixa) -->
+  {% if user.perfil == 'DESUP' or user.is_superuser or matrizes_data %}
   <div class="flex flex-wrap items-end gap-4 bg-white rounded-xl shadow-sm border border-slate-100 p-5">
+    {% if user.perfil == 'DESUP' or user.is_superuser %}
     <form method="get" class="filter-grid flex-1">
       {% if user.perfil == 'DESUP' or user.is_superuser %}
       <div class="w-full sm:w-64">
@@ -31,13 +33,9 @@
           {% endfor %}
         </select>
       </div>
-      {% elif unidade_selecionada %}
-      <div class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-bold text-[#025c9f] shadow-sm mt-6">
-        <i class="ph ph-buildings text-base text-[#025c9f]"></i>
-        {{ unidade_selecionada.sigla }} — {{ unidade_selecionada.nome }}
-      </div>
       {% endif %}
     </form>
+    {% endif %}
 
     {% if unidade_selecionada_id and user.perfil == 'DESUP' %}
     {% if alocacao_aprovada %}
@@ -86,21 +84,287 @@
     </div>
     {% endif %}
   </div>
+  {% endif %}
 
   {% if unidade_selecionada_id %}
-  
-  {% for item in matrizes_data %}
-  <div class="mb-8">
-    <div class="flex items-center gap-3 mb-4">
-      <h3 class="text-lg font-black text-[#025c9f] uppercase tracking-wide flex items-center gap-2">
-        <i class="ph ph-file-text text-xl text-[#025c9f]"></i>
-        Matriz - {{ item.matriz.curso.sigla }}
-        {% if item.matriz.turno %}
-        <span class="text-sm font-bold text-slate-400">({{ item.matriz.get_turno_display }})</span>
-        {% endif %}
-      </h3>
+
+  {% if modo_matrizes %}
+  <style>
+    .ah-root{--ah-azul:#025c9f;--ah-azul-esc:#153e70}
+    .ah-oculto{display:none!important}
+    .ah-toolbar{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;background:#fff;border:1px solid #e2e8f0;border-radius:1rem;padding:.7rem .8rem;box-shadow:0 1px 2px rgba(15,23,42,.05);margin-bottom:1rem}
+    .ah-busca{position:relative;flex:1 1 220px;min-width:180px}
+    .ah-busca i{position:absolute;left:.75rem;top:50%;transform:translateY(-50%);color:#94a3b8}
+    .ah-busca input{width:100%;border:1px solid #cbd5e1;border-radius:999px;padding:.5rem .9rem .5rem 2.2rem;font-size:.85rem;outline:none;background:#fff}
+    .ah-sel{border:1px solid #cbd5e1;border-radius:999px;background:#fff;padding:.5rem .8rem;font-size:.8rem;font-weight:600;color:#334155;outline:none;max-width:210px}
+    .ah-busca input:focus,.ah-sel:focus{border-color:var(--ah-azul);box-shadow:0 0 0 3px rgba(2,92,159,.12)}
+    .ah-modos{display:inline-flex;border:1px solid #cbd5e1;border-radius:999px;overflow:hidden;background:#fff}
+    .ah-modos button{display:inline-flex;align-items:center;gap:.3rem;padding:.45rem .75rem;font-size:.75rem;font-weight:700;color:#475569;background:#fff;border:0;cursor:pointer}
+    .ah-modos button+button{border-left:1px solid #e2e8f0}
+    .ah-modos button[aria-pressed="true"]{background:var(--ah-azul);color:#fff}
+    .ah-btn{display:inline-flex;align-items:center;gap:.3rem;border:1px solid #cbd5e1;border-radius:999px;background:#fff;padding:.45rem .75rem;font-size:.75rem;font-weight:700;color:#475569;cursor:pointer}
+    .ah-btn:hover{border-color:var(--ah-azul);color:var(--ah-azul)}
+    .ah-conta{font-size:.75rem;font-weight:700;color:#64748b;margin-left:auto;white-space:nowrap}
+    .ah-eixos{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,340px));gap:1rem;align-items:start}
+    .ah-root[data-modo="lista"] .ah-eixos{grid-template-columns:1fr}
+    .ah-eixo{background:#fff;border:1px solid #e2e8f0;border-radius:1rem;box-shadow:0 1px 2px rgba(15,23,42,.05);overflow:hidden}
+    .ah-eixo-cab{width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .7rem;padding:.8rem 1rem;background:var(--ah-azul);color:#fff;border:0;cursor:pointer;text-align:left}
+    .ah-eixo-cab h3{flex:1;font-size:1rem;font-weight:900;line-height:1.2;display:flex;align-items:center;gap:.5rem;margin:0}
+    .ah-eixo-meta{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;width:100%;order:3}
+    .ah-pill{display:inline-flex;align-items:center;gap:.25rem;border-radius:999px;padding:.12rem .55rem;font-size:.68rem;font-weight:800;background:rgba(255,255,255,.18);color:#fff}
+    .ah-pill.warn{background:#ffedd5;color:#c2410c}
+    .ah-pill.ok{background:#d1fae5;color:#047857}
+    .ah-caret{transition:transform .15s}
+    .ah-eixo-cab[aria-expanded="false"] .ah-caret{transform:rotate(-90deg)}
+    .ah-eixo-corpo{padding:.9rem}
+    .ah-grid{display:grid;gap:.7rem;grid-template-columns:minmax(0,1fr)}
+    .ah-head{min-width:0}
+    .ah-card{position:relative;box-sizing:border-box;height:14.5rem;border:1px solid #e2e8f0;border-radius:.9rem;padding:.8rem .9rem;background:#fff;display:flex;flex-direction:column;gap:.5rem}
+    .ah-root[data-modo="periodos"] .ah-card,.ah-root[data-modo="pendencias"] .ah-card{height:17.5rem}
+    .ah-card:hover{border-color:#93c5fd;box-shadow:0 2px 8px rgba(2,92,159,.08)}
+    .ah-card.pend{border-left:4px solid #f97316}
+    .ah-card.comp{border-left:4px solid #10b981}
+    .ah-titulo{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.5em;font-size:.95rem;font-weight:900;line-height:1.25;color:var(--ah-azul);text-decoration:none}
+    .ah-titulo:hover{color:var(--ah-azul-esc);text-decoration:underline}
+    .ah-sub>span:first-child{overflow:hidden;text-overflow:ellipsis;min-width:0}
+    .ah-sub{display:flex;flex-wrap:nowrap;overflow:hidden;white-space:nowrap;gap:.3rem .5rem;align-items:center;font-size:.7rem;color:#64748b;margin-top:.15rem}
+    .ah-turno{border-radius:.4rem;padding:.05rem .4rem;font-size:.62rem;font-weight:900;text-transform:uppercase;letter-spacing:.04em;border:1px solid #e2e8f0;background:#f1f5f9;color:#475569}
+    .ah-turno.M{background:#fffbeb;color:#b45309;border-color:#fde68a}
+    .ah-turno.T{background:#f0f9ff;color:#0369a1;border-color:#bae6fd}
+    .ah-turno.N{background:#eef2ff;color:#4338ca;border-color:#c7d2fe}
+    .ah-ind{display:flex;flex-wrap:nowrap;gap:.35rem}
+    .ah-ind span{display:inline-flex;flex-direction:column;flex:1 1 0;min-width:0;border:1px solid #f1f5f9;background:#f8fafc;border-radius:.6rem;padding:.25rem .5rem}
+    .ah-ind small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .ah-ind b{font-size:.82rem;font-weight:900;color:#1e293b;line-height:1.1}
+    .ah-ind small{font-size:.58rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#94a3b8}
+    .ah-ind .pendv b{color:#c2410c}
+    .ah-prog{display:flex;align-items:center;gap:.5rem}
+    .ah-barra{flex:1;height:8px;border-radius:999px;background:#f1f5f9;overflow:hidden}
+    .ah-barra div{height:100%;border-radius:999px}
+    .ah-pct{font-size:.78rem;font-weight:900;min-width:2.4rem;text-align:right}
+    .ah-acts{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.1rem}
+    .ah-a{display:inline-flex;align-items:center;gap:.3rem;border-radius:.7rem;padding:.38rem .7rem;font-size:.72rem;font-weight:800;text-decoration:none;border:1px solid transparent}
+    .ah-a.pri{background:var(--ah-azul);color:#fff}.ah-a.pri:hover{background:var(--ah-azul-esc)}
+    .ah-a.sec{background:#fff;color:var(--ah-azul);border-color:#bfdbfe}.ah-a.sec:hover{background:#eff6ff}
+    .ah-per{display:none;flex-wrap:wrap;align-content:flex-start;gap:.3rem;height:3.3rem;overflow-y:auto;padding-top:.45rem;border-top:1px dashed #e2e8f0}
+    .ah-p{display:inline-flex;align-items:center;gap:.3rem;border-radius:.55rem;padding:.2rem .5rem;font-size:.68rem;font-weight:800;text-decoration:none;border:1px solid #e2e8f0;background:#f8fafc;color:#475569}
+    .ah-p.pend{background:#fff7ed;border-color:#fed7aa;color:#c2410c}
+    .ah-p.ok{background:#ecfdf5;border-color:#a7f3d0;color:#047857}
+    .ah-p:hover{filter:brightness(.96)}
+    .ah-det{margin-top:auto}
+    .ah-det-corpo{position:absolute;left:.5rem;right:.5rem;bottom:2.4rem;z-index:5;background:#fff;border:1px solid #cbd5e1;border-radius:.7rem;padding:.6rem .7rem;box-shadow:0 6px 18px rgba(15,23,42,.15)}
+    .ah-det summary{cursor:pointer;font-size:.72rem;font-weight:800;color:#64748b;list-style:none;display:flex;align-items:center;gap:.25rem}
+    .ah-det summary::-webkit-details-marker{display:none}
+    .ah-det[open] summary i{transform:rotate(180deg)}
+    .ah-det-corpo{font-size:.72rem;color:#64748b;display:grid;gap:.25rem}
+    .ah-root[data-modo="periodos"] .ah-per,.ah-root[data-modo="pendencias"] .ah-per{display:flex}
+    .ah-root[data-modo="pendencias"] .ah-p:not(.pend){display:none}
+    .ah-root[data-modo="lista"] .ah-grid{grid-template-columns:1fr;gap:.4rem}
+    .ah-root[data-modo="lista"] .ah-card{height:auto;display:grid;grid-template-columns:minmax(0,2.4fr) auto minmax(110px,1fr) auto;align-items:center;gap:.8rem;padding:.5rem .8rem}
+    .ah-root[data-modo="lista"] .ah-det,.ah-root[data-modo="lista"] .ah-per{display:none}
+    .ah-root[data-modo="lista"] .ah-ind small{display:none}
+    .ah-root[data-modo="lista"] .ah-ind span{flex-direction:row;gap:.25rem;min-width:0;padding:.15rem .45rem}
+    @media (max-width:900px){.ah-root[data-modo="lista"] .ah-card{grid-template-columns:1fr}.ah-conta{margin-left:0}}
+    .ah-vazio{display:none;text-align:center;padding:3rem 1rem;color:#94a3b8;background:#fff;border:1px dashed #cbd5e1;border-radius:1rem}
+  </style>
+
+  {% if grupos_cards %}
+  <div id="ahRoot" class="ah-root" data-modo="cards">
+    {# Barra de busca, filtros e modos de visualização (filtragem no navegador) #}
+    <div class="ah-toolbar" role="search">
+      <div class="ah-busca">
+        <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+        <label for="ahBusca" class="sr-only">Buscar matriz por nome ou código</label>
+        <input id="ahBusca" type="search" placeholder="Buscar matriz, curso ou sigla…" autocomplete="off">
+      </div>
+      <label for="filtroEixo" class="sr-only">Eixo de ensino</label>
+      <select id="filtroEixo" class="ah-sel">
+        <option value="">Todos os eixos</option>
+        {% for g in grupos_cards %}<option value="{{ g.codigo }}">{{ g.nome }} ({{ g.total }})</option>{% endfor %}
+      </select>
+      <label for="ahTurno" class="sr-only">Turno</label>
+      <select id="ahTurno" class="ah-sel">
+        <option value="">Todos os turnos</option>
+        <option value="M">Manhã</option><option value="T">Tarde</option><option value="N">Noite</option><option value="-">Sem turno</option>
+      </select>
+      <label for="ahMatriz" class="sr-only">Matriz</label>
+      <select id="ahMatriz" class="ah-sel">
+        <option value="">Todas as matrizes</option>
+        {% for c in matrizes_cards %}<option value="{{ c.matriz.id }}">{{ c.nome_exibicao }} · {{ c.turno_display }}</option>{% endfor %}
+      </select>
+      <label for="ahSituacao" class="sr-only">Situação</label>
+      <select id="ahSituacao" class="ah-sel">
+        <option value="">Todas as situações</option>
+        <option value="pendente">Com pendências</option>
+        <option value="completa">Concluídas</option>
+        <option value="vazia">Sem componentes</option>
+      </select>
+      <div class="ah-modos" role="group" aria-label="Modo de visualização">
+        <button type="button" data-modo="cards" aria-pressed="true" title="Grade de cartões"><i class="ph ph-squares-four"></i>Cartões</button>
+        <button type="button" data-modo="lista" aria-pressed="false" title="Lista compacta"><i class="ph ph-list-bullets"></i>Lista</button>
+        <button type="button" data-modo="periodos" aria-pressed="false" title="Expandido por período"><i class="ph ph-stack"></i>Períodos</button>
+        <button type="button" data-modo="pendencias" aria-pressed="false" title="Somente pendências"><i class="ph ph-warning-circle"></i>Pendências</button>
+      </div>
+      <button type="button" class="ah-btn" id="ahExpandir" title="Expandir ou recolher todos os eixos"><i class="ph ph-arrows-vertical"></i><span>Recolher eixos</span></button>
+      <button type="button" class="ah-btn ah-oculto" id="ahLimpar"><i class="ph ph-x"></i>Limpar filtros</button>
+      <span class="ah-conta" id="ahContagem" aria-live="polite"></span>
     </div>
-    
+
+    <div class="ah-eixos">
+    {% for g in grupos_cards %}
+    <section class="ah-eixo" data-eixo="{{ g.codigo }}" aria-label="{{ g.nome }}">
+      <button type="button" class="ah-eixo-cab" aria-expanded="true" aria-controls="ah-corpo-{{ g.codigo }}">
+        <h3><i class="ph {% if g.codigo == 'SUPERIOR' %}ph-graduation-cap{% else %}ph-student{% endif %} text-xl" aria-hidden="true"></i>{{ g.nome }}</h3>
+        <span class="ah-eixo-meta">
+          <span class="ah-pill"><span class="ah-n-vis">{{ g.total }}</span>/{{ g.total }} matriz{{ g.total|pluralize:",es" }}</span>
+          <span class="ah-pill">{{ g.completas }} concluída{{ g.completas|pluralize }}</span>
+          {% if g.pendentes %}<span class="ah-pill warn">{{ g.pendentes }} pendente{{ g.pendentes|pluralize }}</span>{% else %}<span class="ah-pill ok"><i class="ph ph-check-circle"></i>Preenchida</span>{% endif %}
+          <span class="ah-pill">{{ g.percentual }}%</span>
+        </span>
+        <i class="ph ph-caret-down ah-caret text-lg" aria-hidden="true"></i>
+      </button>
+      <div class="ah-eixo-corpo" id="ah-corpo-{{ g.codigo }}">
+        <div class="ah-grid">
+          {% for card in g.cards %}
+          <article class="ah-card {% if card.pendentes %}pend{% elif card.completa %}comp{% endif %}"
+                   data-matriz="{{ card.matriz.id }}"
+                   data-turno="{{ card.matriz.turno|default:'-' }}"
+                   data-situacao="{% if card.pendentes %}pendente{% elif card.completa %}completa{% else %}vazia{% endif %}"
+                   data-busca="{{ card.nome_exibicao }} {{ card.matriz.curso.sigla }} {{ card.matriz.curso.nome }} {{ card.modalidade_nome }} {{ card.turno_display }}">
+            <div class="ah-head">
+              <a class="ah-titulo" href="?unidade_id={{ unidade_selecionada_id }}&matriz_id={{ card.matriz.id }}"
+                 title="Abrir alocação de {{ card.nome_exibicao }} ({{ card.turno_display }})">{{ card.nome_exibicao }}</a>
+              <div class="ah-sub">
+                <span>{{ card.modalidade_nome }}</span>
+                <span class="ah-turno {{ card.matriz.turno }}"><i class="ph ph-clock"></i> {{ card.turno_display }}</span>
+                {% if card.matriz.curso %}<span>{{ card.matriz.curso.sigla }}</span>{% endif %}
+              </div>
+            </div>
+            <div class="ah-ind">
+              <span><b>{{ card.preenchidos }}/{{ card.ofertados }}</b><small>Componentes</small></span>
+              <span>
+                {% if card.cap %}<b>{{ card.ha_alocada|floatformat:"-1" }}/{{ card.ha_total|floatformat:"-1" }}</b><small>{{ card.rotulo_credito_curto }}</small>
+                {% else %}<b>{{ card.ha_alocada|floatformat:0 }}/{{ card.ha_total|floatformat:0 }}h</b><small>Tempos (HA/sem)</small>{% endif %}
+              </span>
+              <span class="{% if card.pendentes %}pendv{% endif %}"><b>{{ card.pendentes }}</b><small>Pendências</small></span>
+            </div>
+            <div class="ah-prog" title="Carga preenchida">
+              <div class="ah-barra"><div style="width:{{ card.percentual }}%;background-color:{% if card.completa %}#10b981{% else %}#025c9f{% endif %};"></div></div>
+              <span class="ah-pct" style="color:{% if card.completa %}#047857{% else %}#025c9f{% endif %};">{{ card.percentual }}%</span>
+            </div>
+            <div class="ah-acts">
+              <a class="ah-a pri" href="?unidade_id={{ unidade_selecionada_id }}&matriz_id={{ card.matriz.id }}"><i class="ph ph-arrow-square-out"></i>Alocação</a>
+              <a class="ah-a sec" href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}" title="Planejamento de Horários desta matriz"><i class="ph ph-calendar-dots"></i>Horários</a>
+            </div>
+            <div class="ah-per" aria-label="Períodos de {{ card.nome_exibicao }}">
+              {% for p in card.periodos %}
+              <a class="ah-p {% if p.pendentes %}pend{% else %}ok{% endif %}"
+                 href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&plano={{ p.periodo|urlencode }}"
+                 title="{{ p.rotulo }}: {{ p.preenchidos }}/{{ p.total }} componentes{% if p.pendentes %} · {{ p.pendentes }} pendente(s){% endif %} — abrir planejamento de horários">
+                {% if p.periodo.isdigit %}{{ p.rotulo }}º{% else %}{{ p.rotulo }}{% endif %}
+                <span>{{ p.preenchidos }}/{{ p.total }}</span>
+              </a>
+              {% endfor %}
+            </div>
+            <details class="ah-det">
+              <summary><i class="ph ph-caret-down"></i>Detalhes da matriz</summary>
+              <div class="ah-det-corpo">
+                {% if card.matriz.curso %}<span>{{ card.matriz.curso.sigla }} — {{ card.matriz.curso.nome }}</span>{% endif %}
+                <span>{{ card.total_componentes }} componente{{ card.total_componentes|pluralize }}{% if card.nao_oferecidos %} · {{ card.nao_oferecidos }} não oferecido{{ card.nao_oferecidos|pluralize }}{% endif %} · CH total {{ card.ch_total|floatformat:"-1" }}h</span>
+                {% if card.turma_unica %}
+                <span><i class="ph ph-users-three"></i>
+                  {% if card.total_turmas %}{{ card.total_turmas }} turma(s) · {{ card.turmas_com_regente }} com regente{% else %}Nenhuma turma criada{% endif %}</span>
+                {% endif %}
+              </div>
+            </details>
+          </article>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+    {% endfor %}
+    </div>
+    <div class="ah-vazio" id="ahVazio">
+      <i class="ph ph-funnel-x text-5xl mb-2 inline-block" aria-hidden="true"></i>
+      <p class="font-bold text-slate-600">Nenhuma matriz corresponde aos filtros.</p>
+      <p class="text-sm">Ajuste a busca ou clique em “Limpar filtros”.</p>
+    </div>
+  </div>
+  {% else %}
+  <div class="bg-white rounded-xl shadow-sm border border-slate-100 p-16 text-center">
+    <i class="ph ph-file-text text-6xl text-slate-200 mb-4 inline-block"></i>
+    <h2 class="text-xl font-bold text-slate-600 mb-2">Nenhuma Matriz Encontrada</h2>
+    <p class="text-slate-400">Esta unidade não possui matrizes curriculares vigentes cadastradas.</p>
+  </div>
+  {% endif %}
+
+  {% else %}
+
+  {% for item in matrizes_data %}
+  <div class="mb-8 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-3">
+        <a href="?unidade_id={{ unidade_selecionada_id }}"
+           class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50 hover:text-[#025c9f] transition-colors shadow-sm">
+          <i class="ph ph-arrow-left text-base"></i>
+          Voltar às matrizes
+        </a>
+        <a href="{% url 'horarios:planejamento' item.matriz.id %}?unidade_id={{ unidade_selecionada_id }}"
+           class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-white text-xs font-bold text-[#025c9f] hover:bg-blue-50 transition-colors shadow-sm"
+           title="Planejar os horários desta matriz (grade semanal)">
+          <i class="ph ph-calendar-dots text-base"></i>
+          Planejamento de Horários
+        </a>
+        <h3 class="text-lg font-black text-[#025c9f] uppercase tracking-wide flex items-center gap-2">
+          <i class="ph ph-file-text text-xl text-[#025c9f]"></i>
+          {{ item.matriz.nome|default:item.matriz.curso.sigla }} — {{ item.matriz.curso.sigla }}
+          {% if item.matriz.turno %}
+          <span class="px-2.5 py-0.5 rounded-lg text-xs font-black bg-blue-50 text-[#025c9f] border border-blue-200 normal-case">
+            {{ item.matriz.get_turno_display }}
+          </span>
+          {% endif %}
+        </h3>
+      </div>
+    </div>
+
+    <!-- Filtros dentro da alocação da matriz -->
+    <div class="flex flex-wrap items-end gap-4 bg-white rounded-xl shadow-sm border border-slate-100 p-4">
+      <div class="w-full sm:w-48">
+        <label for="filterPeriodo" class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Período</label>
+        <select id="filterPeriodo"
+          class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition">
+          <option value="">Todos os períodos</option>
+          {% for p in periodos_disponiveis %}
+          <option value="{{ p }}">{{ p }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="w-full sm:w-64">
+        <label for="filterSituacao" class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Situação da Alocação</label>
+        <select id="filterSituacao"
+          class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition">
+          <option value="">Todas as situações</option>
+          <option value="PREENCHIDO">Preenchidos de docentes</option>
+          <option value="CARENCIA">Carência</option>
+          <option value="CARGO_DIRETIVO">Cargo diretivo em sala</option>
+          <option value="READAPTADO">Readaptado</option>
+          <option value="NAO_OFERECIDO">Não oferecido</option>
+          <option value="NAO_INFORMADO">Não informado</option>
+        </select>
+      </div>
+
+      <button type="button" id="clearMatrixFilters"
+        class="hidden items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50 transition-colors">
+        <i class="ph ph-x text-sm"></i>
+        Limpar filtros
+      </button>
+
+      <div class="sm:ml-auto text-xs font-semibold text-slate-500" id="matrixFilterCount">
+        Exibindo {{ item.componentes|length }} de {{ item.componentes|length }} componente(s)
+      </div>
+    </div>
+
     {% if item.turma_unica %}
     {# CAP com professor único: uma turma por etapa, com um(a) regente que assume toda a regência. #}
     <div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden overflow-x-auto mb-4">
@@ -122,7 +386,7 @@
         </thead>
         <tbody class="divide-y divide-slate-100">
           {% for t in item.turmas %}
-          <tr class="hover:bg-slate-50 transition-colors" id="row-turma-{{ t.turma.id }}" data-qtd="1">
+          <tr class="hover:bg-slate-50 transition-colors" id="row-turma-{{ t.turma.id }}" data-qtd="1" data-turma="1">
             <td class="px-4 py-3 font-bold text-slate-800" data-label="Turma">
               <span class="block text-[10px] font-bold uppercase text-slate-400">{{ t.turma.etapa }}</span>
               {{ t.turma.identificador }}
@@ -181,14 +445,14 @@
             <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider min-w-[300px]">Docente</th>
             <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider text-center min-w-[170px]">Turmas</th>
             <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider text-center w-20">{{ item.rotulo_credito|default:"Crédito" }}</th>
-            <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider text-center w-16">HA/sem</th>
+            <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider text-center w-16">{% if item.rotulo_credito and item.rotulo_credito != "Crédito" %}Tempos/sem{% else %}HA/sem{% endif %}</th>
             <th class="px-4 py-4 text-[10px] font-bold uppercase tracking-wider text-center w-16">HR/sem</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
           {% for comp in item.componentes %}
           {% if not comp.oculto_regencia %}
-          <tr class="hover:bg-slate-50 transition-colors" id="row-comp-{{ comp.id }}" data-qtd="{{ comp.quantidade_turmas }}">
+          <tr class="hover:bg-slate-50 transition-colors" id="row-comp-{{ comp.id }}" data-qtd="{{ comp.quantidade_turmas }}" data-periodo="{{ comp.periodo|default:'' }}" data-ha="{{ comp.ha_semanal|stringformat:'.2f' }}">
             <td class="px-4 py-3 text-center font-bold text-slate-700" data-label="Período">{{ comp.periodo|default:"-" }}</td>
             <td class="px-4 py-3 font-mono text-xs text-slate-500" data-label="Código">{{ comp.codigo|default:"-" }}</td>
             <td class="px-4 py-3 font-bold text-slate-800">
@@ -231,7 +495,7 @@
               </div>
             </td>
             <td class="px-4 py-3 text-center text-slate-600" data-label="{{ item.rotulo_credito|default:'Crédito' }}">{{ comp.creditos }}</td>
-            <td class="px-4 py-3 text-center font-semibold text-slate-700" data-label="HA/sem">{{ comp.ha_semanal|floatformat:0 }}h</td>
+            <td class="px-4 py-3 text-center font-semibold text-slate-700" data-label="HA/sem">{% if item.rotulo_credito and item.rotulo_credito != "Crédito" %}{{ comp.ha_semanal|floatformat:"-1" }}{% else %}{{ comp.ha_semanal|floatformat:0 }}h{% endif %}</td>
             <td class="px-4 py-3 text-center font-semibold text-slate-700" data-label="HR/sem">{{ comp.hr_semanal|floatformat:1 }}h</td>
           </tr>
           {% endif %}
@@ -242,20 +506,18 @@
             </td>
           </tr>
           {% endfor %}
+          <tr id="matrixFilterEmpty" class="hidden">
+            <td colspan="8" class="px-6 py-12 text-center text-slate-400 bg-white">
+              Nenhum componente encontrado para os filtros selecionados.
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>
   </div>
-  {% empty %}
-  <div class="bg-white rounded-xl shadow-sm border border-slate-100 p-16 text-center">
-    <i class="ph ph-file-text text-6xl text-slate-200 mb-4 inline-block"></i>
-    <h2 class="text-xl font-bold text-slate-600 mb-2">Nenhuma Matriz Encontrada</h2>
-    <p class="text-slate-400">Esta unidade não possui matrizes curriculares vigentes cadastradas.</p>
-  </div>
   {% endfor %}
 
-  {# Autocomplete, turmas e modais dependem do carregamento completo: trocar só main via HTMX perde os eventos. #}
-  {% include 'partials/pagination.html' with pagination_full_reload=True %}
+  {% endif %}
 
   {% else %}
   <div class="bg-white rounded-xl shadow-sm border border-slate-100 p-16 text-center">
@@ -309,11 +571,12 @@
   'use strict';
 
   // ─── Config ──────────────────────────────────────────────
-  const SEARCH_URL   = '{% url "buscar_professores" %}';
-  const DEBOUNCE_MS  = 300;
-  const MIN_CHARS    = 0;   // 0 = busca ao focar (mostra todos)
-  const UNIDADE_ID   = '{{ unidade_selecionada_id|default:"" }}';
-  const IS_DESUP     = {% if user.perfil == 'DESUP' or user.is_superuser %}true{% else %}false{% endif %};
+  const SEARCH_URL       = '{% url "buscar_professores" %}';
+  const DEBOUNCE_MS      = 300;
+  const MIN_CHARS        = 0;   // 0 = busca ao focar (mostra todos)
+  const UNIDADE_ID       = '{{ unidade_selecionada_id|default:"" }}';
+  const IS_DESUP         = {% if user.perfil == 'DESUP' or user.is_superuser %}true{% else %}false{% endif %};
+  const OUTROS_PENDENTES = {{ outros_componentes_sem_docente|default:0 }};
 
   // ─── Helpers ─────────────────────────────────────────────
   function getCSRFToken() {
@@ -374,7 +637,7 @@
   function refreshAllocSummary() {
     const btn = document.getElementById('approveAllocBtn');
     if (!btn || btn.type !== 'submit') return;
-    const pend = countPending();
+    const pend = countPending() + OUTROS_PENDENTES;
     const ready = pend === 0 && document.querySelectorAll('tr[data-qtd]').length > 0;
     btn.disabled = !ready;
     btn.title = ready ? '' : 'Ainda existem componentes sem docente';
@@ -390,9 +653,67 @@
     }
   }
 
+  // ─── Filtros da Matriz ──────────────────────────────────
+  function rowMatchesSituacao(tr, situacao) {
+    if (!situacao) return true;
+    const slots = Array.from(tr.querySelectorAll('.ac-docente'));
+    if (!slots.length) return false;
+    if (situacao === 'NAO_OFERECIDO') {
+      return slots[0].dataset.currentId === 'NAO_OFERECIDA';
+    }
+    if (situacao === 'NAO_INFORMADO') {
+      return slots.some(el => el.dataset.currentId === 'NAO_INFORMADO');
+    }
+    if (situacao === 'CARENCIA') {
+      return slots.some(el => el.dataset.currentId === 'SEM_PROFESSOR');
+    }
+    if (situacao === 'CARGO_DIRETIVO') {
+      return slots.some(el => Boolean((el.dataset.currentCargo || '').trim()));
+    }
+    if (situacao === 'READAPTADO') {
+      return slots.some(el => el.dataset.currentReadaptado === '1');
+    }
+    if (situacao === 'PREENCHIDO') {
+      return slots.some(el => !['NAO_INFORMADO', 'SEM_PROFESSOR', 'NAO_OFERECIDA'].includes(el.dataset.currentId));
+    }
+    return true;
+  }
+
+  function applyMatrixFilters() {
+    const periodoEl = document.getElementById('filterPeriodo');
+    const situacaoEl = document.getElementById('filterSituacao');
+    if (!periodoEl || !situacaoEl) return;
+    const periodo = periodoEl.value;
+    const situacao = situacaoEl.value;
+    const rows = Array.from(document.querySelectorAll('tr[data-qtd]:not([data-turma])'));
+    let visible = 0;
+    rows.forEach(tr => {
+      const okPeriodo = !periodo || (tr.dataset.periodo || '') === periodo;
+      const okSituacao = rowMatchesSituacao(tr, situacao);
+      const show = okPeriodo && okSituacao;
+      tr.classList.toggle('hidden', !show);
+      if (show) visible++;
+    });
+    const emptyRow = document.getElementById('matrixFilterEmpty');
+    if (emptyRow) {
+      emptyRow.classList.toggle('hidden', visible > 0 || rows.length === 0);
+    }
+    const countEl = document.getElementById('matrixFilterCount');
+    if (countEl) {
+      countEl.textContent = `Exibindo ${visible} de ${rows.length} componente(s)`;
+    }
+    const clearBtn = document.getElementById('clearMatrixFilters');
+    if (clearBtn) {
+      const hasFilter = Boolean(periodo || situacao);
+      clearBtn.classList.toggle('hidden', !hasFilter);
+      clearBtn.classList.toggle('inline-flex', hasFilter);
+    }
+  }
+
   // Qualquer alteração depois de "Alocação Salva" devolve o botão ao estado inicial.
   function markAllocationChanged() {
     refreshAllocSummary();
+    applyMatrixFilters();
     if (typeof window.resetAllocSavedButton === 'function') window.resetAllocSavedButton();
   }
 
@@ -923,6 +1244,19 @@
       });
     });
 
+    const filterPeriodo = document.getElementById('filterPeriodo');
+    const filterSituacao = document.getElementById('filterSituacao');
+    const clearMatrixFilters = document.getElementById('clearMatrixFilters');
+    if (filterPeriodo) filterPeriodo.addEventListener('change', applyMatrixFilters);
+    if (filterSituacao) filterSituacao.addEventListener('change', applyMatrixFilters);
+    if (clearMatrixFilters) {
+      clearMatrixFilters.addEventListener('click', () => {
+        if (filterPeriodo) filterPeriodo.value = '';
+        if (filterSituacao) filterSituacao.value = '';
+        applyMatrixFilters();
+      });
+    }
+
     // Global: close all dropdowns on outside click
     document.addEventListener('click', (e) => {
       instances.forEach(ac => {
@@ -1105,6 +1439,117 @@
       }
     }
   } catch (e) {}
+})();
+</script>
+<script>
+(function () {
+  'use strict';
+  // Visão geral das matrizes: busca, filtros (eixo/turno/matriz/situação), modos de
+  // visualização e eixos recolhíveis. Tudo no navegador, sobre os cartões já renderizados.
+  const raiz = document.getElementById('ahRoot');
+  if (!raiz) return;
+  const CHAVE = 'ahEstado';
+  const el = function (id) { return document.getElementById(id); };
+  const campos = { q: el('ahBusca'), eixo: el('filtroEixo'), turno: el('ahTurno'), matriz: el('ahMatriz'), sit: el('ahSituacao') };
+  const cards = Array.prototype.slice.call(raiz.querySelectorAll('.ah-card'));
+  const eixos = Array.prototype.slice.call(raiz.querySelectorAll('.ah-eixo'));
+  const norm = function (s) { return (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); };
+  cards.forEach(function (c) { c.dataset.busca = norm(c.dataset.busca); });
+  let estado = { modo: 'cards', recolhidos: [] };
+  try { estado = Object.assign(estado, JSON.parse(sessionStorage.getItem(CHAVE) || '{}')); } catch (e) {}
+  if (!Array.isArray(estado.recolhidos)) estado.recolhidos = [];
+  ['q', 'eixo', 'turno', 'matriz', 'sit'].forEach(function (k) {
+    if (estado[k] !== undefined && campos[k]) {
+      campos[k].value = estado[k];
+      if (campos[k].tagName === 'SELECT' && campos[k].value !== estado[k]) campos[k].value = '';
+    }
+  });
+
+  function guardar() {
+    const e = { modo: estado.modo, recolhidos: estado.recolhidos };
+    Object.keys(campos).forEach(function (k) { e[k] = campos[k].value; });
+    try { sessionStorage.setItem(CHAVE, JSON.stringify(e)); } catch (x) {}
+  }
+
+  function aplicar() {
+    const q = norm(campos.q.value.trim());
+    const filtros = [campos.q, campos.eixo, campos.turno, campos.matriz, campos.sit];
+    let visiveis = 0;
+    cards.forEach(function (c) {
+      const eixo = c.closest('.ah-eixo').dataset.eixo;
+      let ok = true;
+      if (campos.eixo.value && eixo !== campos.eixo.value) ok = false;
+      if (campos.turno.value && c.dataset.turno !== campos.turno.value) ok = false;
+      if (campos.matriz.value && c.dataset.matriz !== campos.matriz.value) ok = false;
+      if (campos.sit.value && c.dataset.situacao !== campos.sit.value) ok = false;
+      if (estado.modo === 'pendencias' && c.dataset.situacao !== 'pendente') ok = false;
+      if (q && c.dataset.busca.indexOf(q) === -1) ok = false;
+      c.classList.toggle('ah-oculto', !ok);
+      if (ok) visiveis++;
+    });
+    eixos.forEach(function (s) {
+      const n = s.querySelectorAll('.ah-card:not(.ah-oculto)').length;
+      s.classList.toggle('ah-oculto', n === 0);
+      const alvo = s.querySelector('.ah-n-vis');
+      if (alvo) alvo.textContent = n;
+    });
+    el('ahContagem').textContent = visiveis + ' de ' + cards.length + ' matriz' + (cards.length === 1 ? '' : 'es');
+    el('ahVazio').style.display = visiveis === 0 ? 'block' : 'none';
+    el('ahLimpar').classList.toggle('ah-oculto', !(filtros.some(function (f) { return f.value; })));
+    guardar();
+  }
+
+  function definirModo(modo) {
+    estado.modo = modo;
+    raiz.dataset.modo = modo;
+    raiz.querySelectorAll('.ah-modos button').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.dataset.modo === modo ? 'true' : 'false');
+    });
+    aplicar();
+  }
+
+  function recolher(secao, recolhido) {
+    const cab = secao.querySelector('.ah-eixo-cab');
+    const corpo = secao.querySelector('.ah-eixo-corpo');
+    cab.setAttribute('aria-expanded', recolhido ? 'false' : 'true');
+    corpo.classList.toggle('ah-oculto', recolhido);
+    const cod = secao.dataset.eixo;
+    estado.recolhidos = estado.recolhidos.filter(function (x) { return x !== cod; });
+    if (recolhido) estado.recolhidos.push(cod);
+  }
+
+  function rotuloBotao() {
+    const todosRecolhidos = eixos.every(function (s) { return s.querySelector('.ah-eixo-cab').getAttribute('aria-expanded') === 'false'; });
+    el('ahExpandir').querySelector('span').textContent = todosRecolhidos ? 'Expandir eixos' : 'Recolher eixos';
+    return todosRecolhidos;
+  }
+
+  eixos.forEach(function (s) {
+    recolher(s, estado.recolhidos.indexOf(s.dataset.eixo) !== -1);
+    s.querySelector('.ah-eixo-cab').addEventListener('click', function () {
+      recolher(s, this.getAttribute('aria-expanded') === 'true');
+      rotuloBotao();
+      guardar();
+    });
+  });
+  el('ahExpandir').addEventListener('click', function () {
+    const recolherTodos = !rotuloBotao();
+    eixos.forEach(function (s) { recolher(s, recolherTodos); });
+    rotuloBotao();
+    guardar();
+  });
+  raiz.querySelectorAll('.ah-modos button').forEach(function (b) {
+    b.addEventListener('click', function () { definirModo(b.dataset.modo); });
+  });
+  Object.keys(campos).forEach(function (k) {
+    campos[k].addEventListener(k === 'q' ? 'input' : 'change', aplicar);
+  });
+  el('ahLimpar').addEventListener('click', function () {
+    Object.keys(campos).forEach(function (k) { campos[k].value = ''; });
+    aplicar();
+  });
+  rotuloBotao();
+  definirModo(['cards', 'lista', 'periodos', 'pendencias'].indexOf(estado.modo) !== -1 ? estado.modo : 'cards');
 })();
 </script>
 {% endblock %}

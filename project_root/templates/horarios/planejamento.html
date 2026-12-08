@@ -1,0 +1,979 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Planejamento de Horários — Harpia-DESUP{% endblock %}
+{% block header_title %}Planejamento de Horários{% endblock %}
+
+{% block extra_head %}
+<style>
+  /* Escopo hz-: o tailwind.min.css é pré-compilado, então o editor traz o próprio CSS. */
+  .hz { --az:#025c9f; --az-esc:#014a80; --az-cl:#e8f1f9; --bd:#e2e8f0; --tx:#1e293b; --mut:#64748b;
+        --ok:#16a34a; --ok-bg:#dcfce7; --am:#d97706; --am-bg:#fef3c7; --er:#dc2626; --er-bg:#fee2e2; --cz-bg:#e5e7eb;
+        color:var(--tx); font-size:14px; }
+  .hz *, .hz *::before, .hz *::after { box-sizing:border-box; }
+  .hz button { font:inherit; cursor:pointer; }
+  .hz button:focus-visible, .hz [tabindex]:focus-visible, .hz select:focus-visible, .hz input:focus-visible
+    { outline:3px solid #f59e0b; outline-offset:1px; }
+  .hz-sem-menu #sidebar, .hz-sem-menu #sidebarBackdrop { display:none !important; }
+  .hz.hz-full { position:fixed; inset:0; z-index:60; background:#f8fafc; overflow:auto; padding:12px 16px; }
+  .hz-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; background:#fff; border:1px solid var(--bd);
+            border-radius:12px; padding:10px 12px; margin-bottom:10px; }
+  .hz-titulo { font-weight:800; color:var(--az); font-size:16px; margin-right:6px; }
+  .hz-chip { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; font-size:12px;
+             font-weight:700; background:var(--az-cl); color:var(--az-esc); white-space:nowrap; }
+  .hz-chip.ok { background:var(--ok-bg); color:#166534; } .hz-chip.am { background:var(--am-bg); color:#92400e; }
+  .hz-chip.er { background:var(--er-bg); color:#991b1b; } .hz-chip.cz { background:var(--cz-bg); color:#374151; }
+  .hz-btn { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--bd); background:#fff; color:var(--tx);
+            padding:6px 10px; border-radius:8px; font-weight:600; font-size:13px; text-decoration:none; }
+  .hz-btn:hover:not(:disabled) { background:#f1f5f9; } .hz-btn:disabled { opacity:.45; cursor:not-allowed; }
+  .hz-btn.pri { background:var(--az); color:#fff; border-color:var(--az); } .hz-btn.pri:hover:not(:disabled){ background:var(--az-esc); }
+  .hz-btn.ok { background:var(--ok); color:#fff; border-color:var(--ok); }
+  .hz-btn.sm { padding:3px 8px; font-size:12px; }
+  .hz-esp { flex:1 1 auto; }
+  .hz-tabs { display:flex; flex-wrap:wrap; gap:4px; border-bottom:2px solid var(--bd); margin-bottom:10px; }
+  .hz-tab { border:0; background:transparent; padding:8px 12px; font-weight:700; color:var(--mut); border-bottom:3px solid transparent;
+            margin-bottom:-2px; display:inline-flex; gap:6px; align-items:center; }
+  .hz-tab[aria-selected="true"] { color:var(--az); border-bottom-color:var(--az); }
+  .hz-tab .hz-n { background:var(--er); color:#fff; border-radius:999px; padding:0 6px; font-size:11px; }
+  .hz-sel, .hz-inp { border:1px solid var(--bd); border-radius:8px; padding:6px 8px; background:#fff; font-size:13px; min-width:0; }
+  .hz-lab { font-size:11px; font-weight:800; color:var(--mut); text-transform:uppercase; letter-spacing:.04em; }
+  .hz-resumo { display:flex; flex-wrap:wrap; gap:14px; align-items:center; background:#fff; border:1px solid var(--bd);
+               border-radius:12px; padding:8px 12px; margin-bottom:10px; }
+  .hz-kpi { display:flex; flex-direction:column; } .hz-kpi b { font-size:18px; line-height:1.1; }
+  .hz-prog { height:8px; background:#e2e8f0; border-radius:99px; overflow:hidden; min-width:120px; }
+  .hz-prog > i { display:block; height:100%; background:var(--az); border-radius:99px; transition:width .2s; }
+  .hz-prog.ok > i { background:var(--ok); }
+  .hz-editor { display:flex; gap:10px; align-items:flex-start; }
+  .hz-painel { flex:0 0 290px; width:290px; background:#fff; border:1px solid var(--bd); border-radius:12px; padding:10px;
+               position:sticky; top:8px; max-height:calc(100vh - 24px); overflow:auto; }
+  .hz-painel.recolhido { flex-basis:44px; width:44px; padding:6px; overflow:hidden; }
+  .hz-painel.recolhido .hz-painel-corpo { display:none; }
+  .hz-painel.drop-remover { outline:3px dashed var(--er); background:var(--er-bg); }
+  .hz-comp { border:1px solid var(--bd); border-left-width:5px; border-radius:8px; padding:7px 8px; margin-top:6px; background:#fff;
+             cursor:grab; user-select:none; }
+  .hz-comp:hover { box-shadow:0 1px 4px rgba(0,0,0,.12); }
+  .hz-comp.sel { outline:3px solid var(--az); }
+  .hz-comp.opt { border-style:dashed; border-left-style:solid; }
+  .hz-comp.completo { opacity:.78; }
+  .hz-comp .nome { font-weight:700; line-height:1.2; }
+  .hz-comp .meta { color:var(--mut); font-size:12px; display:flex; flex-wrap:wrap; gap:4px; align-items:center; margin-top:3px; }
+  .hz-doc { border:1px solid var(--bd); background:#f8fafc; border-radius:999px; padding:0 7px; font-size:11px; }
+  .hz-doc.on { background:var(--az); color:#fff; border-color:var(--az); }
+  .hz-gradewrap { flex:1 1 auto; min-width:0; }
+  .hz-scroll { overflow:auto; max-height:calc(100vh - 250px); border:1px solid var(--bd); border-radius:12px; background:#fff; }
+  .hz-grade { display:grid; min-width:760px; }
+  .hz-h { position:sticky; top:0; z-index:3; background:var(--az); color:#fff; font-weight:800; text-align:center; padding:8px 4px;
+          border-right:1px solid rgba(255,255,255,.25); }
+  .hz-h.f1 { left:0; z-index:5; } .hz-h.f2 { left:62px; z-index:5; }
+  .hz-t { position:sticky; z-index:2; background:#f8fafc; border-bottom:1px solid var(--bd); border-right:1px solid var(--bd);
+          display:flex; align-items:center; justify-content:center; font-weight:800; }
+  .hz-t.f1 { left:0; } .hz-t.f2 { left:62px; color:#b91c1c; font-size:12px; }
+  .hz-cel { position:relative; min-height:var(--hz-alt,52px); border-bottom:1px solid var(--bd); border-right:1px solid var(--bd);
+            padding:3px; display:flex; flex-direction:column; gap:3px; background:#fff; }
+  .hz.compacto { --hz-alt:34px; } .hz.compacto .hz-chipaula .doc { display:none; }
+  .hz-cel.verde { background:var(--ok-bg); box-shadow:inset 0 0 0 2px var(--ok); }
+  .hz-cel.amarelo { background:var(--am-bg); box-shadow:inset 0 0 0 2px var(--am); }
+  .hz-cel.vermelho { background:var(--er-bg); box-shadow:inset 0 0 0 2px var(--er); cursor:not-allowed; }
+  .hz-cel.cinza { background:var(--cz-bg); box-shadow:inset 0 0 0 2px #9ca3af; cursor:not-allowed; }
+  .hz-cel.hoverdrop { filter:brightness(.93); }
+  .hz-cel .flag { position:absolute; top:2px; right:3px; font-size:13px; }
+  .hz-cel .flag.er { color:var(--er); } .hz-cel .flag.am { color:var(--am); }
+  .hz-chipaula { border:1px solid; border-left-width:4px; border-radius:6px; padding:2px 5px; font-size:12px; line-height:1.2; cursor:grab;
+                 text-align:left; width:100%; display:block; }
+  .hz-chipaula .nm { font-weight:700; } .hz-chipaula .doc { font-size:11px; opacity:.85; display:block; }
+  .hz-chipaula.cont-up { border-top-left-radius:0; border-top-right-radius:0; margin-top:-4px; border-top-style:dotted; opacity:.92; }
+  .hz-chipaula.cont-down { border-bottom-left-radius:0; border-bottom-right-radius:0; margin-bottom:-4px; }
+  .hz-mais { border:1px dashed var(--mut); background:#fff; color:var(--mut); font-size:11px; font-weight:700; border-radius:6px; padding:1px 4px; }
+  .hz-lista { background:#fff; border:1px solid var(--bd); border-radius:12px; padding:10px; margin-top:10px; }
+  .hz-conf { display:flex; gap:8px; align-items:flex-start; padding:6px 8px; border-radius:8px; margin-top:5px; font-size:13px; }
+  .hz-conf.er { background:var(--er-bg); } .hz-conf.am { background:var(--am-bg); } .hz-conf.pe { background:#f1f5f9; }
+  .hz-conf small { color:var(--mut); display:block; }
+  .hz-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:10px; }
+  .hz-card { background:#fff; border:1px solid var(--bd); border-radius:12px; padding:10px; display:flex; flex-direction:column; gap:7px; }
+  .hz-card h3 { margin:0; font-size:14px; font-weight:800; color:var(--az); }
+  .hz-mini { display:grid; gap:2px; padding:5px; background:#f8fafc; border-radius:8px; border:1px solid var(--bd); }
+  .hz-mini i { display:block; height:9px; border-radius:2px; background:#e2e8f0; }
+  .hz-kan { display:grid; grid-template-columns:repeat(3,minmax(220px,1fr)); gap:10px; }
+  .hz-col { background:#f1f5f9; border:1px solid var(--bd); border-radius:12px; padding:8px; min-height:200px; }
+  .hz-col.over { outline:3px dashed var(--az); }
+  .hz-col h3 { margin:0 0 6px; font-size:13px; font-weight:800; display:flex; justify-content:space-between; }
+  .hz-comp2 { display:grid; gap:6px; }
+  .hz-comp-grid { display:grid; gap:10px; }
+  .hz-heat { display:grid; border:1px solid var(--bd); border-radius:10px; overflow:hidden; background:#fff; }
+  .hz-heat > div { padding:8px 4px; text-align:center; border-right:1px solid var(--bd); border-bottom:1px solid var(--bd); font-weight:700; }
+  .hz-heat .hh { background:var(--az); color:#fff; } .hz-heat .ht { background:#f8fafc; }
+  .hz-tab2 { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--bd); border-radius:10px; overflow:hidden; }
+  .hz-tab2 th, .hz-tab2 td { padding:6px 8px; border-bottom:1px solid var(--bd); text-align:left; font-size:13px; }
+  .hz-tab2 th { background:#f8fafc; font-size:12px; text-transform:uppercase; color:var(--mut); }
+  .hz-dgrid { display:grid; gap:1px; background:var(--bd); border:1px solid var(--bd); font-size:10px; }
+  .hz-dgrid > div { background:#fff; min-height:16px; padding:1px 2px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .hz-dgrid .x { background:repeating-linear-gradient(45deg,#fecaca,#fecaca 3px,#fff 3px,#fff 6px); }
+  .hz-dgrid .nd { background:#e5e7eb; }
+  .hz-modal { position:fixed; inset:0; background:rgba(15,23,42,.45); z-index:90; display:flex; align-items:center; justify-content:center; padding:16px; }
+  .hz-modal > div { background:#fff; border-radius:14px; width:min(520px,100%); max-height:90vh; overflow:auto; padding:14px; }
+  .hz-toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); background:#0f172a; color:#fff; padding:9px 14px;
+              border-radius:10px; z-index:95; max-width:min(560px,92vw); font-weight:600; box-shadow:0 6px 20px rgba(0,0,0,.3); }
+  .hz-toast.er { background:#991b1b; } .hz-toast.am { background:#92400e; }
+  .hz-vazio { text-align:center; color:var(--mut); padding:26px 10px; }
+  .hz-legenda { display:flex; flex-wrap:wrap; gap:10px; font-size:12px; color:var(--mut); align-items:center; }
+  .hz-legenda i { display:inline-block; width:14px; height:14px; border-radius:3px; vertical-align:-2px; margin-right:3px; border:1px solid rgba(0,0,0,.2); }
+  .hz-linha { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; margin-bottom:10px; }
+  .hz-linha > label { display:flex; flex-direction:column; gap:3px; }
+  .hz-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+  @media (max-width: 900px) { .hz-editor { flex-direction:column; } .hz-painel { position:static; width:100%; flex-basis:auto; max-height:none; }
+    .hz-kan { grid-template-columns:1fr; } }
+  @media print { .hz-bar, .hz-tabs, .hz-painel, .hz-resumo .hz-btn { display:none !important; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="hz" class="hz">
+  {% csrf_token %}
+  <div class="hz-bar">
+    <a class="hz-btn" href="{{ urls.alocacao }}"><i class="ph ph-arrow-left"></i> Alocação</a>
+    <span class="hz-titulo" id="hz-titulo"></span>
+    <span id="hz-chips" style="display:flex;flex-wrap:wrap;gap:6px"></span>
+    <span class="hz-esp"></span>
+    <div style="position:relative">
+      <button type="button" class="hz-btn" id="hz-exp-btn" aria-haspopup="true" aria-expanded="false"><i class="ph ph-export"></i> Exportar</button>
+      <div id="hz-exp-menu" hidden style="position:absolute;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid var(--bd);border-radius:10px;
+           padding:6px;z-index:20;min-width:230px;box-shadow:0 8px 24px rgba(0,0,0,.15)">
+        <a class="hz-btn sm" style="width:100%;border:0" id="hz-exp-xlsx-1" href="#"><i class="ph ph-file-xls"></i> Excel — grade atual</a>
+        <a class="hz-btn sm" style="width:100%;border:0" id="hz-exp-xlsx-n" href="#"><i class="ph ph-file-xls"></i> Excel — todas as grades salvas</a>
+        <a class="hz-btn sm" style="width:100%;border:0" id="hz-exp-pdf-1" href="#" target="_blank" rel="noopener"><i class="ph ph-file-pdf"></i> PDF / imprimir — grade atual</a>
+        <a class="hz-btn sm" style="width:100%;border:0" id="hz-exp-pdf-n" href="#" target="_blank" rel="noopener"><i class="ph ph-printer"></i> PDF / imprimir — todas</a>
+      </div>
+    </div>
+    <button type="button" class="hz-btn" id="hz-dens" title="Alternar modo compacto/confortável"><i class="ph ph-rows"></i> <span>Compacto</span></button>
+    <button type="button" class="hz-btn" id="hz-menu" title="Recolher o menu lateral"><i class="ph ph-sidebar-simple"></i></button>
+    <button type="button" class="hz-btn" id="hz-full" title="Tela ampliada"><i class="ph ph-arrows-out"></i></button>
+  </div>
+
+  <div class="hz-tabs" role="tablist" aria-label="Modos de visualização" id="hz-tabs"></div>
+  <div id="hz-corpo"></div>
+  <div id="hz-live" class="hz-sr" aria-live="polite"></div>
+</div>
+{{ dados|json_script:"hz-dados" }}
+{{ urls|json_script:"hz-urls" }}
+{{ pode_editar|json_script:"hz-pode" }}
+{{ modo_inicial|json_script:"hz-modo" }}
+{{ plano_inicial|json_script:"hz-plano" }}
+{{ unidade_id|json_script:"hz-unidade" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  'use strict';
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var lerJson = function (id) { return JSON.parse($(id).textContent); };
+  var D = lerJson('#hz-dados'), URLS = lerJson('#hz-urls'), PODE = lerJson('#hz-pode'),
+      UNID = lerJson('#hz-unidade'), MODO0 = lerJson('#hz-modo'), PLANO0 = lerJson('#hz-plano');
+  var root = $('#hz'), corpo = $('#hz-corpo');
+  var esc = function (s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+  var MODOS = [
+    ['geral', 'Visão geral', 'ph-squares-four'], ['grade', 'Grade semanal', 'ph-calendar-blank'],
+    ['kanban', 'Kanban', 'ph-kanban'], ['comparar', 'Comparar', 'ph-columns'],
+    ['calor', 'Mapa de calor', 'ph-fire'], ['docentes', 'Docentes', 'ph-chalkboard-teacher'],
+    ['pendencias', 'Pendências', 'ph-warning-circle']
+  ];
+  var CODIGOS_PREENCH = ['carga_incompleta', 'sem_professor'];
+  var T = D.tempos.slice().sort(function (a, b) { return a.numero - b.numero; });
+  var DIAS = D.dias;
+
+  // ---------------------------------------------------------------- preferências locais
+  function lerPref(k, padrao) { try { var v = window.localStorage.getItem('hz.' + k); return v === null ? padrao : v; } catch (e) { return padrao; } }
+  function gravarPref(k, v) { try { window.localStorage.setItem('hz.' + k, v); } catch (e) { /* sem storage */ } }
+
+  // ---------------------------------------------------------------- estado
+  var P = {};
+  var seq = 0;
+  D.planos.forEach(function (p) {
+    P[p.key] = {
+      meta: p, key: p.key, periodo: p.periodo, turma_id: p.turma_id, rotulo: p.rotulo, componentes: p.componentes,
+      aulas: p.aulas.map(function (a) { return { id: ++seq, c: a.c, d: a.d, dia: a.dia, t: a.t, sala: a.sala || '' }; }),
+      conflitos: p.conflitos || [], resumo: p.resumo, status: p.status, plano_id: p.plano_id,
+      atualizado_em: p.atualizado_em, undo: [], redo: [], dirty: false, ver: 0, salvando: false, erro: ''
+    };
+  });
+  var CHAVES = Object.keys(P);
+  var S = {
+    modo: MODOS.some(function (m) { return m[0] === MODO0; }) ? MODO0 : 'geral',
+    atual: P[PLANO0] ? PLANO0 : (CHAVES.filter(function (k) { return PLANO0 && P[k].periodo === PLANO0; })[0] || CHAVES[0] || ''),
+    qtd: 1, sel: null, docSel: {}, painel: lerPref('painel', 'aberto') === 'aberto', busca: '', filtro: 'todos', ordem: 'nome',
+    geral: { busca: '', situacao: 'todos' }, comparar: CHAVES.slice(0, 2), calorEscopo: 'todos', calorMetrica: 'aulas',
+    docBusca: '', drag: null, cache: {}, destinos: null, compacto: lerPref('densidade', 'confortavel') === 'compacto',
+    kanbanBusy: false
+  };
+  var timers = {};
+
+  // ---------------------------------------------------------------- utilidades
+  var plano = function () { return P[S.atual]; };
+  var tempoPorId = function (id) { return T.filter(function (t) { return t.id === id; })[0]; };
+  var diaPorId = function (id) { return DIAS.filter(function (d) { return d.id === id; })[0]; };
+  var rotuloPlano = function (p) { return p.periodo + (p.rotulo ? ' · ' + p.rotulo : ''); };
+  var compDe = function (p, id) { return p.componentes.filter(function (c) { return c.id === id; })[0]; };
+  function toast(msg, nivel) {
+    var antigo = $('.hz-toast'); if (antigo) antigo.remove();
+    var el = document.createElement('div');
+    el.className = 'hz-toast ' + (nivel || ''); el.setAttribute('role', 'status'); el.textContent = msg;
+    document.body.appendChild(el);
+    $('#hz-live').textContent = msg;
+    setTimeout(function () { if (el.parentNode) el.remove(); }, nivel === 'er' ? 5200 : 3200);
+  }
+  function csrf() { var i = $('input[name=csrfmiddlewaretoken]', root); return i ? i.value : ''; }
+  function post(url, corpoReq) {
+    return fetch(url, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+      body: JSON.stringify(Object.assign({ unidade_id: UNID }, corpoReq))
+    }).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (j) {
+        if (!r.ok || !j || j.ok === false) {
+          var e = new Error((j && j.message) || ('Erro ' + r.status)); e.status = r.status; throw e;
+        }
+        return j;
+      });
+    });
+  }
+  var ident = function (p) { return { periodo: p.periodo, turma_id: p.turma_id, rotulo: p.rotulo }; };
+  var itens = function (p, excluirId) {
+    return p.aulas.filter(function (a) { return a.id !== excluirId; }).map(function (a) { return { c: a.c, d: a.d, dia: a.dia, t: a.t, sala: a.sala }; });
+  };
+
+  function contagem(p) {
+    var m = {};
+    p.aulas.forEach(function (a) { (m[a.c] = m[a.c] || {})[a.dia + '-' + a.t] = 1; });
+    return m;
+  }
+  function alocados(p, cid) { return Object.keys(contagem(p)[cid] || {}).length; }
+  function resumoLocal(p) {
+    var cont = contagem(p), prev = 0, dist = 0;
+    p.componentes.forEach(function (c) { prev += c.previstos; dist += Math.min(Object.keys(cont[c.id] || {}).length, c.previstos); });
+    return { previstos: prev, distribuidos: dist, restantes: Math.max(prev - dist, 0), percentual: prev ? Math.round(100 * dist / prev) : 0 };
+  }
+  function statusComp(p, c) {
+    var n = alocados(p, c.id);
+    if (n === 0) return 'nao'; if (n < c.previstos) return 'parcial'; if (n === c.previstos) return 'total'; return 'excede';
+  }
+  function cor(p, cid) {
+    var i = 0; p.componentes.forEach(function (c, k) { if (c.id === cid) i = k; });
+    var h = Math.round((i * 137.5) % 360);
+    return { bg: 'hsl(' + h + ',70%,92%)', bd: 'hsl(' + h + ',55%,46%)', tx: 'hsl(' + h + ',50%,20%)' };
+  }
+  function docAtivo(p, c) {
+    var k = p.key + ':' + c.id, v = S.docSel[k];
+    if (v !== undefined && c.docentes.some(function (d) { return d.id === v; })) return v;
+    return c.docentes.length ? c.docentes[0].id : null;
+  }
+  var nomeDoc = function (c, id) { var d = c.docentes.filter(function (x) { return x.id === id; })[0]; return d ? d.nome : ''; };
+  var impeditivos = function (p) { return p.conflitos.filter(function (c) { return c.nivel === 'impeditivo' && c.codigo !== 'carga_incompleta'; }); };
+  var alertas = function (p) { return p.conflitos.filter(function (c) { return c.nivel === 'alerta' && CODIGOS_PREENCH.indexOf(c.codigo) < 0; }); };
+  var pendenciasPreench = function (p) { return p.conflitos.filter(function (c) { return CODIGOS_PREENCH.indexOf(c.codigo) >= 0; }); };
+
+  // ---------------------------------------------------------------- edição (undo/redo, salvar)
+  function snapshot(p) { return JSON.stringify(p.aulas); }
+  function mutar(p, fn) {
+    if (!PODE) { toast('Janela de entrega fechada: não é possível alterar horários agora.', 'er'); return false; }
+    p.undo.push(snapshot(p)); if (p.undo.length > 120) p.undo.shift();
+    p.redo = [];
+    fn();
+    aposMudanca(p);
+    return true;
+  }
+  function aposMudanca(p) {
+    p.ver++; p.dirty = true; p.erro = ''; S.cache = {}; S.destinos = null;
+    p.resumo = Object.assign({}, p.resumo, resumoLocal(p));
+    render();
+    clearTimeout(timers['v' + p.key]); timers['v' + p.key] = setTimeout(function () { validar(p); }, 350);
+    clearTimeout(timers['s' + p.key]); timers['s' + p.key] = setTimeout(function () { salvar(p, false); }, 1500);
+  }
+  function desfazer(p, refazer) {
+    var de = refazer ? p.redo : p.undo, para = refazer ? p.undo : p.redo;
+    if (!de.length || !PODE) return;
+    para.push(snapshot(p));
+    p.aulas = JSON.parse(de.pop());
+    aposMudanca(p);
+  }
+  function validar(p) {
+    var v = p.ver;
+    return post(URLS.validar, Object.assign(ident(p), { aulas: itens(p) })).then(function (j) {
+      if (v !== p.ver) return;
+      p.conflitos = j.conflitos; p.resumo = j.resumo; renderLeve();
+    }).catch(function () { /* validação é auxiliar; o salvar acusa erro */ });
+  }
+  function salvar(p, manual) {
+    if (!PODE || (!p.dirty && !manual)) return Promise.resolve();
+    clearTimeout(timers['s' + p.key]);
+    var v = p.ver; p.salvando = true; renderLeve();
+    return post(URLS.salvar, Object.assign(ident(p), { aulas: itens(p) })).then(function (j) {
+      p.salvando = false; p.plano_id = j.plano_id; p.status = j.status; p.atualizado_em = j.atualizado_em;
+      if (v === p.ver) { p.dirty = false; p.conflitos = j.conflitos; p.resumo = j.resumo; }
+      renderLeve(); if (manual) toast('Rascunho salvo.');
+    }).catch(function (e) {
+      p.salvando = false; p.erro = e.message; renderLeve(); toast('Não foi possível salvar: ' + e.message, 'er');
+    });
+  }
+  function finalizar(p) {
+    salvar(p, true).then(function () {
+      return post(URLS.finalizar, Object.assign(ident(p), { aulas: itens(p) }));
+    }).then(function (j) {
+      p.status = j.status; p.plano_id = j.plano_id; p.conflitos = j.conflitos; p.resumo = j.resumo; p.atualizado_em = j.atualizado_em;
+      render(); toast('Grade finalizada.');
+    }).catch(function (e) { toast(e.message, 'er'); });
+  }
+  function reabrir(p) {
+    post(URLS.reabrir, Object.assign(ident(p), { aulas: itens(p) })).then(function (j) {
+      p.status = j.status; p.conflitos = j.conflitos; p.resumo = j.resumo; render(); toast('Grade reaberta para edição.');
+    }).catch(function (e) { toast(e.message, 'er'); });
+  }
+
+  // ---------------------------------------------------------------- destinos (cores)
+  function obterDestinos(p, cid, did, excluirId) {
+    var k = [p.key, cid, did, excluirId || 0, p.ver].join('|');
+    if (S.cache[k]) return Promise.resolve(S.cache[k]);
+    return post(URLS.destinos, Object.assign(ident(p), { aulas: itens(p, excluirId), componente: cid, docente: did })).then(function (j) {
+      S.cache[k] = j.destinos; return j.destinos;
+    });
+  }
+  var NOMES_COR = { verde: 'Disponível', amarelo: 'Requer verificação', vermelho: 'Conflito impeditivo', cinza: 'Indisponível' };
+  function pintar(destinos) {
+    S.destinos = destinos;
+    $$('.hz-cel[data-cel]').forEach(function (el) {
+      el.classList.remove('verde', 'amarelo', 'vermelho', 'cinza');
+      var d = destinos && destinos[el.getAttribute('data-cel')];
+      if (d) {
+        el.classList.add(d.cor);
+        el.title = NOMES_COR[d.cor] + (d.motivos.length ? ': ' + d.motivos.join(' | ') : '');
+      } else { el.removeAttribute('title'); }
+    });
+  }
+  function limparPintura() { S.destinos = null; pintar(null); if (S.sel) pintarSelecao(); }
+  function pintarSelecao() {
+    var p = plano(); if (!p || !S.sel) return;
+    obterDestinos(p, S.sel.c, S.sel.d).then(function (dst) { if (S.sel) pintar(dst); }).catch(function (e) { toast(e.message, 'er'); });
+  }
+
+  // ---------------------------------------------------------------- colocar / mover / remover
+  function sequenciaTempos(tempoId, n) {
+    var i = T.map(function (t) { return t.id; }).indexOf(tempoId), r = [];
+    for (var k = 0; k < n && i + k < T.length; k++) r.push(T[i + k].id);
+    return r;
+  }
+  function colocar(p, cid, did, dia, tempoId, n) {
+    var c = compDe(p, cid); if (!c) return;
+    var restantes = c.previstos - alocados(p, cid);
+    if (restantes <= 0) { toast(c.nome + ': todos os tempos previstos já foram distribuídos.', 'er'); return; }
+    var seqT = sequenciaTempos(tempoId, Math.min(n, restantes));
+    obterDestinos(p, cid, did).then(function (dst) {
+      for (var i = 0; i < seqT.length; i++) {
+        var d = dst[dia + '-' + seqT[i]];
+        if (d && (d.cor === 'vermelho' || d.cor === 'cinza')) {
+          toast((d.motivos[0] || 'Horário indisponível') + (seqT.length > 1 ? ' (no ' + (i + 1) + 'º tempo da sequência)' : ''), 'er');
+          return;
+        }
+      }
+      var aviso = seqT.some(function (t) { var d = dst[dia + '-' + t]; return d && d.cor === 'amarelo'; });
+      mutar(p, function () {
+        seqT.forEach(function (t) { p.aulas.push({ id: ++seq, c: cid, d: did, dia: dia, t: t, sala: '' }); });
+      });
+      if (aviso) toast('Alocado com alerta: confira a lista de conflitos.', 'am');
+      else if (seqT.length < n && n > 1) toast('Foram alocados ' + seqT.length + ' tempo(s): fim da grade ou saldo do componente.');
+    }).catch(function (e) { toast(e.message, 'er'); });
+  }
+  function mover(p, aulaId, dia, tempoId) {
+    var a = p.aulas.filter(function (x) { return x.id === aulaId; })[0]; if (!a) return;
+    if (a.dia === dia && a.t === tempoId) return;
+    obterDestinos(p, a.c, a.d, aulaId).then(function (dst) {
+      var d = dst[dia + '-' + tempoId];
+      if (d && (d.cor === 'vermelho' || d.cor === 'cinza')) { toast(d.motivos[0] || 'Horário indisponível.', 'er'); return; }
+      mutar(p, function () { a.dia = dia; a.t = tempoId; });
+      if (d && d.cor === 'amarelo') toast('Movido com alerta: confira a lista de conflitos.', 'am');
+    }).catch(function (e) { toast(e.message, 'er'); });
+  }
+  function remover(p, aulaId) { mutar(p, function () { p.aulas = p.aulas.filter(function (a) { return a.id !== aulaId; }); }); }
+
+  // ---------------------------------------------------------------- Kanban: distribuição real
+  function melhorCelula(p, c, dst) {
+    var cand = [];
+    Object.keys(dst).forEach(function (k) { if (dst[k].cor === 'verde') cand.push(k); });
+    if (!cand.length) return null;
+    var minhas = p.aulas.filter(function (a) { return a.c === c.id; });
+    var cargaDia = {}; p.aulas.forEach(function (a) { cargaDia[a.dia] = (cargaDia[a.dia] || 0) + 1; });
+    var melhor = null, nota = -1e9;
+    cand.forEach(function (k) {
+      var par = k.split('-'), dia = +par[0], tid = +par[1], ti = T.map(function (t) { return t.id; }).indexOf(tid), pts = 0;
+      minhas.forEach(function (a) {
+        var ai = T.map(function (t) { return t.id; }).indexOf(a.t);
+        if (a.dia === dia && Math.abs(ai - ti) === 1) pts += 50;        // junta tempos consecutivos
+        else if (a.dia === dia) pts -= 20;                              // evita janelas no mesmo dia
+      });
+      pts -= (cargaDia[dia] || 0) * 2 + ti;                              // espalha pelos dias, cedo
+      if (pts > nota) { nota = pts; melhor = { dia: dia, t: tid }; }
+    });
+    return melhor;
+  }
+  function distribuirAuto(p, cid, quantos) {
+    var c = compDe(p, cid), did = docAtivo(p, c), feitos = 0;
+    if (!PODE) { toast('Janela de entrega fechada.', 'er'); return Promise.resolve(); }
+    S.kanbanBusy = true;
+    function passo() {
+      if (feitos >= quantos) return Promise.resolve();
+      return obterDestinos(p, cid, did).then(function (dst) {
+        var m = melhorCelula(p, c, dst); if (!m) return;
+        mutar(p, function () { p.aulas.push({ id: ++seq, c: cid, d: did, dia: m.dia, t: m.t, sala: '' }); });
+        feitos++; return passo();
+      });
+    }
+    return passo().then(function () {
+      S.kanbanBusy = false;
+      if (feitos < quantos) toast('Só foi possível distribuir ' + feitos + ' de ' + quantos + ' tempo(s): não há horários livres sem conflito.', 'am');
+      else toast(c.nome + ': tempos distribuídos.');
+    }).catch(function (e) { S.kanbanBusy = false; toast(e.message, 'er'); });
+  }
+  function moverKanban(p, cid, destino) {
+    var c = compDe(p, cid), n = alocados(p, cid);
+    if (destino === 'nao') {
+      if (!n) return;
+      if (!window.confirm('Remover os ' + n + ' tempo(s) de "' + c.nome + '" da grade?')) return;
+      mutar(p, function () { p.aulas = p.aulas.filter(function (a) { return a.c !== cid; }); });
+    } else if (destino === 'total') {
+      if (n >= c.previstos) return;
+      distribuirAuto(p, cid, c.previstos - n);
+    } else if (destino === 'parcial') {
+      if (n === 0 && c.previstos > 1) distribuirAuto(p, cid, 1);
+      else if (n >= c.previstos && c.previstos > 1) {
+        var ultimas = p.aulas.filter(function (a) { return a.c === cid; }).slice(-1)[0];
+        if (ultimas) remover(p, ultimas.id);
+      } else toast('Este componente tem apenas ' + c.previstos + ' tempo(s): não há estado parcial.', 'am');
+    }
+  }
+
+  // ---------------------------------------------------------------- renderização
+  function renderTopo() {
+    var m = D.matriz;
+    $('#hz-titulo').textContent = m.nome || 'Matriz';
+    $('#hz-chips').innerHTML =
+      '<span class="hz-chip">' + esc(m.eixo_nome) + '</span><span class="hz-chip">' + esc(m.turno_nome || 'Sem turno') + '</span>' +
+      '<span class="hz-chip">' + esc(m.periodo_letivo) + '</span><span class="hz-chip cz">' + esc(m.unidade) + '</span>';
+    var pend = CHAVES.reduce(function (s, k) { return s + impeditivos(P[k]).length; }, 0);
+    $('#hz-tabs').innerHTML = MODOS.map(function (m2) {
+      var extra = m2[0] === 'pendencias' && pend ? ' <span class="hz-n">' + pend + '</span>' : '';
+      return '<button type="button" role="tab" class="hz-tab" data-modo="' + m2[0] + '" aria-selected="' + (S.modo === m2[0]) + '"><i class="ph ' + m2[2] + '"></i> ' + m2[1] + extra + '</button>';
+    }).join('');
+    var p = plano();
+    var xl1 = $('#hz-exp-xlsx-1'), pd1 = $('#hz-exp-pdf-1');
+    var usaId = p && p.plano_id;
+    xl1.href = usaId ? URLS.xlsx_plano.replace('__ID__', p.plano_id) : '#'; xl1.style.opacity = usaId ? 1 : .45;
+    pd1.href = usaId ? URLS.imprimir_plano.replace('__ID__', p.plano_id) : '#'; pd1.style.opacity = usaId ? 1 : .45;
+    $('#hz-exp-xlsx-n').href = URLS.xlsx_matriz; $('#hz-exp-pdf-n').href = URLS.imprimir_matriz;
+    $('#hz-dens span').textContent = S.compacto ? 'Confortável' : 'Compacto';
+    root.classList.toggle('compacto', S.compacto);
+  }
+  function render() {
+    if (!CHAVES.length) {
+      corpo.innerHTML = '<div class="hz-lista hz-vazio"><i class="ph ph-calendar-x" style="font-size:34px"></i><p><b>Esta matriz ainda não tem componentes com período definido.</b><br>Cadastre os componentes e o período de cada um na matriz para planejar os horários.</p></div>';
+      renderTopo(); return;
+    }
+    renderTopo();
+    var fn = { geral: rGeral, grade: rGrade, kanban: rKanban, comparar: rComparar, calor: rCalor, docentes: rDocentes, pendencias: rPendencias }[S.modo];
+    corpo.innerHTML = fn();
+    if (S.modo === 'grade') marcarFlags();
+    if (S.modo === 'grade' && S.sel) pintarSelecao();
+    if (history.replaceState) { try { history.replaceState(null, '', '#modo=' + S.modo + '&plano=' + encodeURIComponent(S.atual)); } catch (e) { /* ignora */ } }
+  }
+  // atualização barata (contadores/estado de salvamento) sem refazer a grade em arraste
+  function renderLeve() {
+    if (S.drag) return;
+    renderTopo();
+    if (S.modo === 'grade') { var r = $('#hz-resumo'); if (r) r.outerHTML = htmlResumo(plano()); var l = $('#hz-conflitos'); if (l) l.outerHTML = htmlConflitos(plano()); marcarFlags(); }
+    else render();
+  }
+
+  function selectPlano(p) {
+    return '<select class="hz-sel" data-acao="plano" aria-label="Período e turma">' + CHAVES.map(function (k) {
+      return '<option value="' + esc(k) + '"' + (k === p.key ? ' selected' : '') + '>' + esc(rotuloPlano(P[k])) + '</option>';
+    }).join('') + '</select>';
+  }
+  function chipStatus(p) {
+    if (p.status === 'FINALIZADO') return '<span class="hz-chip ok"><i class="ph ph-check-circle"></i> Finalizada</span>';
+    if (p.status === 'RASCUNHO') return '<span class="hz-chip am"><i class="ph ph-pencil-simple"></i> Rascunho</span>';
+    return '<span class="hz-chip cz">Não iniciada</span>';
+  }
+  function chipConflitos(p) {
+    var i = impeditivos(p).length, a = alertas(p).length;
+    if (!i && !a) return '<span class="hz-chip ok"><i class="ph ph-shield-check"></i> Sem conflitos</span>';
+    return (i ? '<span class="hz-chip er"><i class="ph ph-x-circle"></i> ' + i + ' conflito(s)</span> ' : '') +
+           (a ? '<span class="hz-chip am"><i class="ph ph-warning"></i> ' + a + ' alerta(s)</span>' : '');
+  }
+
+  // ---- Visão geral
+  function miniGrade(p) {
+    var cel = {};
+    p.aulas.forEach(function (a) { var k = a.dia + '-' + a.t; (cel[k] = cel[k] || []).push(a); });
+    var h = '<div class="hz-mini" style="grid-template-columns:repeat(' + DIAS.length + ',1fr)" aria-hidden="true">';
+    T.forEach(function (t) {
+      DIAS.forEach(function (d) {
+        var l = cel[d.id + '-' + t.id];
+        h += l ? '<i style="background:' + cor(p, l[0].c).bd + (l.length > 1 ? ';box-shadow:0 0 0 2px #f59e0b inset' : '') + '"></i>' : '<i></i>';
+      });
+    });
+    return h + '</div>';
+  }
+  function situacaoPlano(p) {
+    var r = Object.assign({}, p.resumo, resumoLocal(p));
+    if (impeditivos(p).length) return 'conflito';
+    if (p.status === 'FINALIZADO') return 'completo';
+    if (r.previstos && r.restantes === 0) return 'completo';
+    return 'pendente';
+  }
+  function rGeral() {
+    var g = S.geral, q = g.busca.trim().toLowerCase();
+    var lista = CHAVES.map(function (k) { return P[k]; }).filter(function (p) {
+      if (q && rotuloPlano(p).toLowerCase().indexOf(q) < 0 && !p.componentes.some(function (c) { return c.nome.toLowerCase().indexOf(q) >= 0; })) return false;
+      return g.situacao === 'todos' || situacaoPlano(p) === g.situacao;
+    });
+    var h = '<div class="hz-linha"><label><span class="hz-lab">Buscar período, turma ou componente</span><input class="hz-inp" data-acao="geral-busca" value="' + esc(g.busca) + '" placeholder="Ex.: 3º Período, Cálculo..."></label>' +
+      '<label><span class="hz-lab">Situação</span><select class="hz-sel" data-acao="geral-sit">' +
+      [['todos', 'Todas'], ['pendente', 'Em andamento'], ['conflito', 'Com conflito'], ['completo', 'Completas']].map(function (o) { return '<option value="' + o[0] + '"' + (g.situacao === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+      '</select></label><span class="hz-esp"></span><span class="hz-chip">' + lista.length + ' de ' + CHAVES.length + ' grades</span></div>';
+    if (!lista.length) return h + '<div class="hz-lista hz-vazio">Nenhuma grade corresponde ao filtro.</div>';
+    h += '<div class="hz-cards">' + lista.map(function (p) {
+      var r = Object.assign({}, p.resumo, resumoLocal(p));
+      return '<article class="hz-card"><div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start"><h3>' + esc(rotuloPlano(p)) + '</h3>' + chipStatus(p) + '</div>' +
+        miniGrade(p) +
+        '<div class="hz-prog' + (r.percentual >= 100 ? ' ok' : '') + '" role="progressbar" aria-valuenow="' + r.percentual + '" aria-valuemin="0" aria-valuemax="100"><i style="width:' + Math.min(r.percentual, 100) + '%"></i></div>' +
+        '<div style="display:flex;justify-content:space-between;font-size:12px"><span><b>' + r.distribuidos + '</b>/' + r.previstos + ' tempos</span><span>restam <b>' + r.restantes + '</b></span><b>' + r.percentual + '%</b></div>' +
+        '<div>' + chipConflitos(p) + '</div>' +
+        '<button type="button" class="hz-btn pri" data-abrir="' + esc(p.key) + '"><i class="ph ph-pencil-simple-line"></i> Abrir editor</button></article>';
+    }).join('') + '</div>';
+    return h;
+  }
+
+  // ---- Grade semanal
+  function htmlResumo(p) {
+    var r = Object.assign({}, p.resumo, resumoLocal(p));
+    var est = p.salvando ? '<span class="hz-chip cz"><i class="ph ph-circle-notch"></i> Salvando…</span>' :
+      (p.erro ? '<span class="hz-chip er">Erro ao salvar</span>' :
+        (p.dirty ? '<span class="hz-chip am">Alterações não salvas</span>' :
+          (p.atualizado_em ? '<span class="hz-chip ok"><i class="ph ph-check"></i> Salvo ' + esc(p.atualizado_em) + '</span>' : '<span class="hz-chip cz">Nada salvo ainda</span>')));
+    return '<div class="hz-resumo" id="hz-resumo">' +
+      '<div class="hz-kpi"><span class="hz-lab">Período / turma</span>' + selectPlano(p) + '</div>' +
+      '<div class="hz-kpi"><span class="hz-lab">Previstos</span><b>' + r.previstos + '</b></div>' +
+      '<div class="hz-kpi"><span class="hz-lab">Distribuídos</span><b>' + r.distribuidos + '</b></div>' +
+      '<div class="hz-kpi"><span class="hz-lab">Restantes</span><b>' + r.restantes + '</b></div>' +
+      '<div class="hz-kpi" style="min-width:130px"><span class="hz-lab">Conclusão ' + r.percentual + '%</span><div class="hz-prog' + (r.percentual >= 100 ? ' ok' : '') + '"><i style="width:' + Math.min(r.percentual, 100) + '%"></i></div></div>' +
+      '<div class="hz-kpi"><span class="hz-lab">Conflitos</span>' + chipConflitos(p) + '</div>' +
+      '<span class="hz-esp"></span>' + est + chipStatus(p) + '</div>';
+  }
+  function htmlConflitos(p) {
+    var imp = impeditivos(p), al = alertas(p), pe = pendenciasPreench(p);
+    function item(c, cls, ic) {
+      var d = c.dia ? diaPorId(c.dia) : null, t = c.tempo ? tempoPorId(c.tempo) : null;
+      var meta = [c.componente_nome, c.docente_nome, c.matriz, c.periodo, c.turma, d ? d.nome : '', t ? t.numero + 'º tempo' : ''].filter(Boolean).map(esc).join(' · ');
+      return '<div class="hz-conf ' + cls + '"' + (d && t ? ' data-foco="' + c.dia + '-' + c.tempo + '" style="cursor:pointer"' : '') + '><i class="ph ' + ic + '" style="font-size:18px"></i><div>' + esc(c.mensagem) + '<small>' + meta + '</small></div></div>';
+    }
+    var h = '<div class="hz-lista" id="hz-conflitos"><b>Validação da grade</b> ' + chipConflitos(p);
+    if (!imp.length && !al.length && !pe.length) h += '<div class="hz-vazio" style="padding:10px">Tudo certo por aqui.</div>';
+    imp.forEach(function (c) { h += item(c, 'er', 'ph-x-circle'); });
+    al.forEach(function (c) { h += item(c, 'am', 'ph-warning'); });
+    if (pe.length) { h += '<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:700">Pendências de preenchimento (' + pe.length + ')</summary>'; pe.forEach(function (c) { h += item(c, 'pe', 'ph-hourglass'); }); h += '</details>'; }
+    return h + '</div>';
+  }
+  function filtrarComps(p) {
+    var q = S.busca.trim().toLowerCase();
+    var l = p.componentes.filter(function (c) {
+      if (q && c.nome.toLowerCase().indexOf(q) < 0 && (c.codigo || '').toLowerCase().indexOf(q) < 0 && !c.docentes.some(function (d) { return d.nome.toLowerCase().indexOf(q) >= 0; })) return false;
+      var st = statusComp(p, c);
+      switch (S.filtro) {
+        case 'pendentes': return st === 'nao' || st === 'parcial' || st === 'excede';
+        case 'obrigatorias': return c.obrigatorio;
+        case 'optativas': return !c.obrigatorio;
+        case 'sem_professor': return !c.tem_docente;
+        default: return true;
+      }
+    });
+    var ordem = { nome: function (a, b) { return a.nome.localeCompare(b.nome); },
+      restantes: function (a, b) { return (b.previstos - alocados(p, b.id)) - (a.previstos - alocados(p, a.id)); },
+      tipo: function (a, b) { return (b.obrigatorio - a.obrigatorio) || a.nome.localeCompare(b.nome); } }[S.ordem];
+    return l.sort(ordem);
+  }
+  function htmlComp(p, c) {
+    var n = alocados(p, c.id), rest = c.previstos - n, cc = cor(p, c.id), did = docAtivo(p, c);
+    var docs = c.docentes.length ? c.docentes.map(function (d) {
+      return '<button type="button" class="hz-doc' + (d.id === did ? ' on' : '') + '" data-doc="' + c.id + ':' + d.id + '" title="' + (c.docentes.length > 1 ? 'Usar este professor nas próximas alocações' : 'Professor do componente') + '">' + esc(d.nome.split(' ').slice(0, 2).join(' ')) + '</button>';
+    }).join('') : '<span class="hz-chip am">Sem professor</span>';
+    return '<div class="hz-comp' + (c.obrigatorio ? '' : ' opt') + (rest <= 0 ? ' completo' : '') + (S.sel && S.sel.c === c.id ? ' sel' : '') + '" draggable="true" tabindex="0" role="button" data-comp="' + c.id + '" aria-label="' + esc(c.nome + ': ' + n + ' de ' + c.previstos + ' tempos alocados') + '" style="border-left-color:' + cc.bd + '">' +
+      '<div class="nome">' + esc(c.nome) + '</div><div class="meta"><span class="hz-chip ' + (c.obrigatorio ? '' : 'cz') + '">' + esc(c.tipo) + '</span>' + (c.regencia ? '<span class="hz-chip cz">Regência</span>' : '') + (c.codigo ? '<span>' + esc(c.codigo) + '</span>' : '') + '</div>' +
+      '<div class="meta">' + docs + '</div>' +
+      '<div class="meta" style="margin-top:5px"><b style="color:' + (rest < 0 ? 'var(--er)' : (rest === 0 ? 'var(--ok)' : 'inherit') ) + '">' + n + '/' + c.previstos + ' tempos</b><span>' + (rest >= 0 ? 'restam ' + rest : 'excede ' + (-rest)) + '</span></div>' +
+      '<div class="hz-prog' + (rest === 0 ? ' ok' : '') + '" style="margin-top:4px"><i style="width:' + Math.min(100, c.previstos ? 100 * n / c.previstos : 0) + '%"></i></div></div>';
+  }
+  function htmlPainel(p) {
+    var lista = filtrarComps(p);
+    var h = '<aside class="hz-painel' + (S.painel ? '' : ' recolhido') + '" id="hz-painel" aria-label="Componentes disponíveis">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center"><b class="hz-painel-corpo">Componentes</b><button type="button" class="hz-btn sm" data-acao="painel" aria-label="Recolher ou expandir o painel" title="Recolher/expandir"><i class="ph ' + (S.painel ? 'ph-caret-left' : 'ph-caret-right') + '"></i></button></div>' +
+      '<div class="hz-painel-corpo"><div class="hz-linha" style="margin:8px 0 0"><input class="hz-inp" style="flex:1 1 100%" data-acao="busca" value="' + esc(S.busca) + '" placeholder="Buscar componente ou professor" aria-label="Buscar componente">' +
+      '<select class="hz-sel" data-acao="filtro" aria-label="Filtrar">' + [['todos', 'Todos'], ['pendentes', 'Com tempos a alocar'], ['obrigatorias', 'Obrigatórias'], ['optativas', 'Optativas'], ['sem_professor', 'Sem professor']].map(function (o) { return '<option value="' + o[0] + '"' + (S.filtro === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
+      '<select class="hz-sel" data-acao="ordem" aria-label="Ordenar">' + [['nome', 'Ordem: nome'], ['restantes', 'Ordem: mais tempos restantes'], ['tipo', 'Ordem: tipo']].map(function (o) { return '<option value="' + o[0] + '"' + (S.ordem === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
+      '<p style="font-size:11px;color:var(--mut);margin:6px 0 0">Arraste para a grade ou clique no componente e depois no horário. Solte um cartão da grade aqui para devolver os tempos.</p>' +
+      (lista.length ? lista.map(function (c) { return htmlComp(p, c); }).join('') : '<div class="hz-vazio">Nenhum componente neste filtro.</div>') + '</div></aside>';
+    return h;
+  }
+  function chipAula(p, a, idx, cel) {
+    var c = compDe(p, a.c), cc = cor(p, a.c);
+    var ti = T.map(function (t) { return t.id; }).indexOf(a.t);
+    function igual(o) { return o && o.c === a.c && o.d === a.d && o.dia === a.dia; }
+    var antes = ti > 0 && p.aulas.some(function (o) { return igual(o) && o.t === T[ti - 1].id; });
+    var depois = ti < T.length - 1 && p.aulas.some(function (o) { return igual(o) && o.t === T[ti + 1].id; });
+    var nomeD = c ? nomeDoc(c, a.d) : '';
+    return '<button type="button" class="hz-chipaula' + (antes ? ' cont-up' : '') + (depois ? ' cont-down' : '') + '" draggable="true" data-aula="' + a.id + '" style="background:' + cc.bg + ';border-color:' + cc.bd + ';color:' + cc.tx + '" title="' + esc((c ? c.nome : '') + (nomeD ? ' — ' + nomeD : '') + (a.sala ? ' — ' + a.sala : '')) + ' (clique para detalhes)">' +
+      '<span class="nm">' + (antes ? '↳ ' : '') + esc(c ? c.nome : '?') + '</span>' + (!antes && nomeD ? '<span class="doc">' + esc(nomeD.split(' ').slice(0, 2).join(' ')) + '</span>' : '') + (a.sala ? '<span class="doc">' + esc(a.sala) + '</span>' : '') + '</button>';
+  }
+  function htmlGrade(p, somenteLeitura, prefixo) {
+    var lim = S.compacto ? 2 : 3;
+    var h = '<div class="hz-scroll"><div class="hz-grade" style="grid-template-columns:62px 104px repeat(' + DIAS.length + ',minmax(150px,1fr))" role="grid" aria-label="Grade semanal ' + esc(rotuloPlano(p)) + '">';
+    h += '<div class="hz-h f1" role="columnheader">Tempo</div><div class="hz-h f2" role="columnheader">Horário</div>' + DIAS.map(function (d) { return '<div class="hz-h" role="columnheader">' + esc(d.nome) + '</div>'; }).join('');
+    if (!T.length) return h + '</div></div><div class="hz-vazio">Os tempos de aula deste turno ainda não foram configurados (Administração → Tempos de aula).</div>';
+    T.forEach(function (t) {
+      h += '<div class="hz-t f1" role="rowheader">' + t.numero + '</div><div class="hz-t f2">' + esc(t.inicio) + '–' + esc(t.fim) + '</div>';
+      DIAS.forEach(function (d) {
+        var k = d.id + '-' + t.id, aulas = p.aulas.filter(function (a) { return a.dia === d.id && a.t === t.id; });
+        h += '<div class="hz-cel" role="gridcell" tabindex="' + (somenteLeitura ? -1 : 0) + '" data-cel="' + k + '" data-dia="' + d.id + '" data-t="' + t.id + '" aria-label="' + esc(d.nome + ', ' + t.numero + 'º tempo, ' + t.inicio + ' às ' + t.fim + ', ' + aulas.length + ' componente(s)') + '">';
+        aulas.slice(0, lim).forEach(function (a, i) { h += chipAula(p, a, i, aulas); });
+        if (aulas.length > lim) h += '<button type="button" class="hz-mais" data-detalhe="' + k + '">+' + (aulas.length - lim) + ' componente' + (aulas.length - lim > 1 ? 's' : '') + '</button>';
+        h += '</div>';
+      });
+    });
+    return h + '</div></div>';
+  }
+  function rGrade() {
+    var p = plano();
+    var barra = '<div class="hz-bar" style="margin-bottom:8px">' +
+      '<button type="button" class="hz-btn" data-acao="desfazer"' + (p.undo.length && PODE ? '' : ' disabled') + '><i class="ph ph-arrow-u-up-left"></i> Desfazer</button>' +
+      '<button type="button" class="hz-btn" data-acao="refazer"' + (p.redo.length && PODE ? '' : ' disabled') + '><i class="ph ph-arrow-u-up-right"></i> Refazer</button>' +
+      '<span class="hz-lab" style="margin-left:6px">Tempos seguidos por alocação</span>' +
+      [1, 2, 3, 4].map(function (n) { return '<button type="button" class="hz-btn sm' + (S.qtd === n ? ' pri' : '') + '" data-qtd="' + n + '" aria-pressed="' + (S.qtd === n) + '">' + n + '</button>'; }).join('') +
+      '<span class="hz-esp"></span>' +
+      '<button type="button" class="hz-btn" data-acao="salvar"' + (PODE ? '' : ' disabled') + '><i class="ph ph-floppy-disk"></i> Salvar rascunho</button>' +
+      (p.status === 'FINALIZADO' ? '<button type="button" class="hz-btn" data-acao="reabrir"' + (PODE ? '' : ' disabled') + '><i class="ph ph-lock-key-open"></i> Reabrir</button>' :
+        '<button type="button" class="hz-btn ok" data-acao="finalizar"' + (PODE ? '' : ' disabled') + '><i class="ph ph-check-circle"></i> Finalizar grade</button>') + '</div>';
+    var leg = '<div class="hz-legenda" style="margin:6px 0"><span><i style="background:var(--ok-bg);border-color:var(--ok)"></i>Disponível</span><span><i style="background:var(--am-bg);border-color:var(--am)"></i>Requer verificação</span><span><i style="background:var(--er-bg);border-color:var(--er)"></i>Conflito impeditivo</span><span><i style="background:var(--cz-bg);border-color:#9ca3af"></i>Indisponível</span><span>Teclado: Enter coloca/abre, Esc limpa a seleção, Ctrl+Z / Ctrl+Y desfaz e refaz.</span></div>';
+    if (!PODE) barra = '<div class="hz-lista" style="margin:0 0 8px;background:var(--am-bg)"><b>Somente leitura:</b> a janela de entrega está fechada para esta unidade.</div>' + barra;
+    return htmlResumo(p) + barra + leg + '<div class="hz-editor">' + htmlPainel(p) + '<div class="hz-gradewrap">' + htmlGrade(p, !PODE) + htmlConflitos(p) + '</div></div>';
+  }
+  function marcarFlags() {
+    var p = plano(); if (!p) return;
+    $$('.hz-cel .flag').forEach(function (e) { e.remove(); });
+    p.conflitos.forEach(function (c) {
+      if (!c.dia || !c.tempo || CODIGOS_PREENCH.indexOf(c.codigo) >= 0) return;
+      var el = $('.hz-cel[data-cel="' + c.dia + '-' + c.tempo + '"]'); if (!el) return;
+      var f = el.querySelector('.flag'); var er = c.nivel === 'impeditivo';
+      if (!f) { f = document.createElement('i'); f.className = 'flag ph ' + (er ? 'ph-x-circle er' : 'ph-warning am'); el.appendChild(f); }
+      else if (er) { f.className = 'flag ph ph-x-circle er'; }
+    });
+  }
+
+  // ---- Kanban
+  function rKanban() {
+    var p = plano();
+    var cols = { nao: [], parcial: [], total: [] };
+    p.componentes.forEach(function (c) { var s = statusComp(p, c); cols[s === 'excede' ? 'total' : s].push(c); });
+    var defs = [['nao', 'Não alocados', 'ph-circle'], ['parcial', 'Parcialmente alocados', 'ph-circle-half'], ['total', 'Totalmente alocados', 'ph-check-circle']];
+    return htmlResumo(p) + '<p style="font-size:12px;color:var(--mut);margin:0 0 8px">Arrastar um componente para outra coluna <b>distribui ou remove tempos de verdade</b> na grade (os tempos são colocados nos horários livres sem conflito). Para escolher o horário exato, use a Grade semanal.' + (S.kanbanBusy ? ' <b>Distribuindo…</b>' : '') + '</p>' +
+      '<div class="hz-kan">' + defs.map(function (d) {
+        return '<section class="hz-col" data-col="' + d[0] + '" aria-label="' + d[1] + '"><h3><span><i class="ph ' + d[2] + '"></i> ' + d[1] + '</span><span class="hz-chip">' + cols[d[0]].length + '</span></h3>' +
+          (cols[d[0]].length ? cols[d[0]].map(function (c) { return htmlComp(p, c).replace('draggable="true"', 'draggable="true" data-kan="1"'); }).join('') : '<div class="hz-vazio">Vazio</div>') + '</section>';
+      }).join('') + '</div>';
+  }
+
+  // ---- Comparar
+  function rComparar() {
+    var sel = S.comparar.filter(function (k) { return P[k]; });
+    var h = '<div class="hz-linha"><span class="hz-lab">Grades a comparar</span>' + CHAVES.map(function (k) {
+      return '<label style="flex-direction:row;align-items:center;gap:4px;font-size:13px"><input type="checkbox" data-cmp="' + esc(k) + '"' + (sel.indexOf(k) >= 0 ? ' checked' : '') + '> ' + esc(rotuloPlano(P[k])) + '</label>';
+    }).join('') + '</div>';
+    if (sel.length < 2) return h + '<div class="hz-lista hz-vazio">Marque duas ou mais grades para vê-las lado a lado, com os mesmos horários alinhados.</div>';
+    // docente em duas grades no mesmo horário => destaque
+    var ocup = {};
+    sel.forEach(function (k) { P[k].aulas.forEach(function (a) { if (a.d) { var kk = a.d + '|' + a.dia + '|' + a.t; (ocup[kk] = ocup[kk] || {})[k] = (ocup[kk][k] || 0) + 1; } }); });
+    var choques = Object.keys(ocup).filter(function (kk) { return Object.keys(ocup[kk]).length > 1; }).length;
+    h += '<div style="margin-bottom:8px">' + (choques ? '<span class="hz-chip er">' + choques + ' horário(s) com o mesmo professor em mais de uma grade comparada</span>' : '<span class="hz-chip ok">Sem professor repetido no mesmo horário entre as grades</span>') + '</div>';
+    h += '<div class="hz-scroll"><div class="hz-grade" style="grid-template-columns:50px 92px ' + sel.map(function () { return 'repeat(' + DIAS.length + ',minmax(86px,1fr))'; }).join(' ') + '">';
+    h += '<div class="hz-h f1" style="grid-row:span 2">Tempo</div><div class="hz-h f2" style="grid-row:span 2;left:50px">Horário</div>' + sel.map(function (k) { return '<div class="hz-h" style="grid-column:span ' + DIAS.length + '">' + esc(rotuloPlano(P[k])) + '</div>'; }).join('');
+    h += sel.map(function () { return DIAS.map(function (d) { return '<div class="hz-h" style="top:34px;font-size:11px">' + esc(d.curto) + '</div>'; }).join(''); }).join('');
+    T.forEach(function (t) {
+      h += '<div class="hz-t f1" style="left:0">' + t.numero + '</div><div class="hz-t f2" style="left:50px">' + esc(t.inicio) + '</div>';
+      sel.forEach(function (k) {
+        DIAS.forEach(function (d) {
+          var aulas = P[k].aulas.filter(function (a) { return a.dia === d.id && a.t === t.id; });
+          var choque = aulas.some(function (a) { return a.d && Object.keys(ocup[a.d + '|' + a.dia + '|' + a.t] || {}).length > 1; });
+          h += '<div class="hz-cel" style="min-height:34px;' + (choque ? 'box-shadow:inset 0 0 0 2px var(--er);background:var(--er-bg)' : '') + '" data-abrir="' + esc(k) + '">' + aulas.map(function (a) {
+            var cc = cor(P[k], a.c), c = compDe(P[k], a.c); return '<span class="hz-chipaula" style="cursor:pointer;background:' + cc.bg + ';border-color:' + cc.bd + ';color:' + cc.tx + '" title="' + esc((c ? c.nome : '') + ' — ' + (c ? nomeDoc(c, a.d) : '')) + '"><span class="nm">' + esc(c ? c.nome.slice(0, 14) : '?') + '</span></span>';
+          }).join('') + '</div>';
+        });
+      });
+    });
+    return h + '</div></div><p style="font-size:12px;color:var(--mut)">Clique em uma célula para abrir aquela grade no editor. Compara períodos e turmas desta matriz; para outras matrizes, abra o planejamento delas.</p>';
+  }
+
+  // ---- Mapa de calor
+  function corCalor(v, max) { var t = max ? v / max : 0; return { bg: v ? 'rgba(2,92,159,' + (0.12 + 0.78 * t).toFixed(2) + ')' : '#fff', fg: t > 0.55 ? '#fff' : '#0f172a' }; }
+  function rCalor() {
+    var chaves = S.calorEscopo === 'todos' ? CHAVES : [S.calorEscopo];
+    var met = S.calorMetrica;
+    var mat = {}, max = 0, livres = 0, total = DIAS.length * T.length;
+    DIAS.forEach(function (d) { T.forEach(function (t) {
+      var v = 0;
+      chaves.forEach(function (k) {
+        var as = P[k].aulas.filter(function (a) { return a.dia === d.id && a.t === t.id; });
+        v += met === 'aulas' ? (as.length ? 1 : 0) : as.length;
+      });
+      mat[d.id + '-' + t.id] = v; if (v > max) max = v; if (!v) livres++;
+    }); });
+    var h = '<div class="hz-linha"><label><span class="hz-lab">Escopo</span><select class="hz-sel" data-acao="calor-escopo"><option value="todos">Todos os períodos/turmas</option>' + CHAVES.map(function (k) { return '<option value="' + esc(k) + '"' + (S.calorEscopo === k ? ' selected' : '') + '>' + esc(rotuloPlano(P[k])) + '</option>'; }).join('') + '</select></label>' +
+      '<label><span class="hz-lab">Medida</span><select class="hz-sel" data-acao="calor-metrica"><option value="aulas"' + (met === 'aulas' ? ' selected' : '') + '>Grades com aula no horário</option><option value="simult"' + (met === 'simult' ? ' selected' : '') + '>Componentes simultâneos</option></select></label>' +
+      '<span class="hz-chip">Turno: ' + esc(D.matriz.turno_nome) + '</span><span class="hz-chip ok">' + livres + ' de ' + total + ' horários livres</span></div>';
+    h += '<div class="hz-heat" style="grid-template-columns:90px repeat(' + DIAS.length + ',1fr)"><div class="hh">Horário</div>' + DIAS.map(function (d) { return '<div class="hh">' + esc(d.nome) + '</div>'; }).join('');
+    T.forEach(function (t) {
+      h += '<div class="ht">' + t.numero + 'º<br><small>' + esc(t.inicio) + '</small></div>';
+      DIAS.forEach(function (d) { var v = mat[d.id + '-' + t.id], c = corCalor(v, max); h += '<div style="background:' + c.bg + ';color:' + c.fg + '" title="' + esc(d.nome + ' ' + t.numero + 'º tempo: ' + v) + '">' + v + '</div>'; });
+    });
+    h += '</div><div class="hz-legenda" style="margin:8px 0"><span>0</span><span style="display:inline-block;width:120px;height:12px;background:linear-gradient(90deg,#fff,rgba(2,92,159,.9));border:1px solid var(--bd)"></span><span>' + max + ' (máximo). Os números em cada célula são a medida escolhida.</span></div>';
+    var porDia = DIAS.map(function (d) { return { d: d, n: T.reduce(function (s, t) { return s + mat[d.id + '-' + t.id]; }, 0) }; });
+    var topo = porDia.slice().sort(function (a, b) { return b.n - a.n; })[0];
+    h += '<p style="font-size:13px">' + (topo && topo.n ? 'Maior concentração: <b>' + esc(topo.d.nome) + '</b> (' + topo.n + ').' : 'Ainda não há aulas distribuídas.') + '</p>';
+    h += '<table class="hz-tab2"><caption style="text-align:left;font-weight:800;padding:6px 0">Ocupação por período/turma (tempos usados por dia)</caption><thead><tr><th>Grade</th>' + DIAS.map(function (d) { return '<th>' + esc(d.curto) + '</th>'; }).join('') + '<th>Total</th><th>Ocupação</th></tr></thead><tbody>' + CHAVES.map(function (k) {
+      var p = P[k], tot = 0;
+      var cels = DIAS.map(function (d) { var n = {}; p.aulas.forEach(function (a) { if (a.dia === d.id) n[a.t] = 1; }); var v = Object.keys(n).length; tot += v; return '<td>' + v + '</td>'; }).join('');
+      return '<tr><td><b>' + esc(rotuloPlano(p)) + '</b></td>' + cels + '<td>' + tot + '</td><td>' + (total ? Math.round(100 * tot / total) : 0) + '%</td></tr>';
+    }).join('') + '</tbody></table>';
+    return h;
+  }
+
+  // ---- Docentes
+  function dadosDocentes() {
+    var map = {};
+    D.docentes.forEach(function (d) { map[d.id] = { id: d.id, nome: d.nome || '(sem nome)', disp: d.disp, comps: {}, aulas: [], ext: [], grades: {}, conflitos: 0 }; });
+    CHAVES.forEach(function (k) {
+      var p = P[k];
+      p.componentes.forEach(function (c) { c.docentes.forEach(function (d) { if (map[d.id]) { map[d.id].comps[c.nome] = 1; map[d.id].grades[rotuloPlano(p)] = 1; } }); });
+      p.aulas.forEach(function (a) { if (a.d && map[a.d]) map[a.d].aulas.push({ dia: a.dia, t: a.t, nome: (compDe(p, a.c) || {}).nome, grade: rotuloPlano(p) }); });
+      p.conflitos.forEach(function (c) { if (c.docente && map[c.docente] && c.nivel === 'impeditivo') map[c.docente].conflitos++; });
+    });
+    D.externas.forEach(function (e) { if (map[e.docente]) { map[e.docente].ext.push(e); map[e.docente].grades[e.matriz + ' · ' + e.periodo + (e.turma ? ' · ' + e.turma : '')] = 1; } });
+    return Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) { return a.nome.localeCompare(b.nome); });
+  }
+  function rDocentes() {
+    var q = S.docBusca.trim().toLowerCase();
+    var lista = dadosDocentes().filter(function (d) { return !q || d.nome.toLowerCase().indexOf(q) >= 0; });
+    var h = '<div class="hz-linha"><label><span class="hz-lab">Buscar professor</span><input class="hz-inp" data-acao="doc-busca" value="' + esc(S.docBusca) + '"></label><span class="hz-chip">' + lista.length + ' professor(es)</span></div>';
+    if (!lista.length) return h + '<div class="hz-lista hz-vazio">Nenhum professor alocado nesta matriz ainda. Aloque docentes na Alocação Curricular para vê-los aqui.</div>';
+    return h + '<div class="hz-cards">' + lista.map(function (d) {
+      var grade = '<div class="hz-dgrid" style="grid-template-columns:34px repeat(' + DIAS.length + ',1fr)"><div></div>' + DIAS.map(function (x) { return '<div style="text-align:center;font-weight:700">' + esc(x.curto) + '</div>'; }).join('');
+      T.forEach(function (t) {
+        grade += '<div style="font-weight:700">' + t.numero + 'º</div>';
+        DIAS.forEach(function (x) {
+          var minha = d.aulas.filter(function (a) { return a.dia === x.id && a.t === t.id; })[0];
+          var ext = d.ext.filter(function (e) { return e.dia === x.id && e.ini < t.fimm && t.ini < e.fim; })[0];
+          var nd = d.disp.length && !d.disp.some(function (z) { return z[0] === x.id && z[1] === D.matriz.turno; });
+          if (minha) grade += '<div title="' + esc(minha.nome + ' (' + minha.grade + ')') + '" style="background:#bfdbfe">' + esc((minha.nome || '').slice(0, 8)) + '</div>';
+          else if (ext) grade += '<div class="x" title="' + esc(ext.nome + ' — ' + ext.matriz + ' ' + ext.periodo) + '">outra</div>';
+          else grade += '<div class="' + (nd ? 'nd' : '') + '"' + (nd ? ' title="Indisponível neste dia/turno"' : '') + '></div>';
+        });
+      });
+      grade += '</div>';
+      var usados = d.aulas.length + d.ext.length;
+      var dispTxt = d.disp.length ? DIAS.filter(function (x) { return d.disp.some(function (z) { return z[0] === x.id && z[1] === D.matriz.turno; }); }).map(function (x) { return x.curto; }).join(', ') || 'nenhum dia neste turno' : 'sem restrição cadastrada';
+      return '<article class="hz-card"><h3>' + esc(d.nome) + '</h3>' +
+        '<div style="font-size:12px"><b>Componentes:</b> ' + (Object.keys(d.comps).map(esc).join('; ') || '—') + '</div>' +
+        '<div style="font-size:12px"><b>Carga na grade:</b> ' + usados + ' tempo(s) por semana (' + d.aulas.length + ' nesta matriz · ' + d.ext.length + ' em outras)</div>' +
+        '<div style="font-size:12px"><b>Disponibilidade (' + esc(D.matriz.turno_nome) + '):</b> ' + esc(dispTxt) + '</div>' + grade +
+        '<div style="font-size:12px"><b>Matrizes e turmas:</b> ' + (Object.keys(d.grades).map(esc).join('; ') || '—') + '</div>' +
+        '<div>' + (d.conflitos ? '<span class="hz-chip er">' + d.conflitos + ' conflito(s)</span>' : '<span class="hz-chip ok">Sem conflitos</span>') + '</div></article>';
+    }).join('') + '</div><div class="hz-legenda" style="margin-top:8px"><span><i style="background:#bfdbfe"></i>Aula nesta matriz</span><span><i style="background:repeating-linear-gradient(45deg,#fecaca,#fecaca 3px,#fff 3px,#fff 6px)"></i>Aula em outra matriz/grade</span><span><i style="background:#e5e7eb"></i>Fora da disponibilidade</span></div>';
+  }
+
+  // ---- Pendências
+  function rPendencias() {
+    var sem = [], parc = [], conf = [], semProf = [], inc = [];
+    CHAVES.forEach(function (k) {
+      var p = P[k];
+      p.componentes.forEach(function (c) {
+        var s = statusComp(p, c);
+        if (c.previstos && s === 'nao') sem.push({ k: k, c: c });
+        else if (s === 'parcial') parc.push({ k: k, c: c, n: alocados(p, c.id) });
+        if (!c.tem_docente) semProf.push({ k: k, c: c });
+      });
+      impeditivos(p).concat(alertas(p)).forEach(function (x) { conf.push({ k: k, x: x }); });
+      var r = Object.assign({}, p.resumo, resumoLocal(p));
+      if (r.previstos && r.restantes > 0) inc.push({ k: k, r: r });
+    });
+    function bloco(titulo, ic, lista, linha) {
+      return '<section class="hz-lista"><h3 style="margin:0 0 4px;font-weight:800"><i class="ph ' + ic + '"></i> ' + titulo + ' <span class="hz-chip">' + lista.length + '</span></h3>' +
+        (lista.length ? lista.map(linha).join('') : '<div class="hz-vazio" style="padding:8px">Nada pendente. ✔</div>') + '</section>';
+    }
+    var ir = function (k, extra) { return '<button type="button" class="hz-btn sm" data-abrir="' + esc(k) + '"' + (extra || '') + '>Ir para a grade</button>'; };
+    return '<div class="hz-comp-grid">' +
+      bloco('Grades incompletas', 'ph-calendar-x', inc, function (i) { return '<div class="hz-conf pe"><div style="flex:1"><b>' + esc(rotuloPlano(P[i.k])) + '</b><small>' + i.r.distribuidos + '/' + i.r.previstos + ' tempos · faltam ' + i.r.restantes + ' (' + i.r.percentual + '%)</small></div>' + ir(i.k) + '</div>'; }) +
+      bloco('Componentes sem horário definido', 'ph-hourglass', sem, function (i) { return '<div class="hz-conf pe"><div style="flex:1"><b>' + esc(i.c.nome) + '</b><small>' + esc(rotuloPlano(P[i.k])) + ' · ' + i.c.previstos + ' tempos previstos</small></div>' + ir(i.k) + '</div>'; }) +
+      bloco('Tempos parcialmente distribuídos', 'ph-circle-half', parc, function (i) { return '<div class="hz-conf pe"><div style="flex:1"><b>' + esc(i.c.nome) + '</b><small>' + esc(rotuloPlano(P[i.k])) + ' · ' + i.n + '/' + i.c.previstos + ' tempos</small></div>' + ir(i.k) + '</div>'; }) +
+      bloco('Conflitos de alocação', 'ph-x-circle', conf, function (i) { var x = i.x; return '<div class="hz-conf ' + (x.nivel === 'impeditivo' ? 'er' : 'am') + '"><div style="flex:1">' + esc(x.mensagem) + '<small>' + [x.componente_nome, x.docente_nome, x.matriz, x.periodo, x.turma].filter(Boolean).map(esc).join(' · ') + '</small></div>' + ir(i.k) + '</div>'; }) +
+      bloco('Componentes sem professor', 'ph-user-minus', semProf, function (i) { return '<div class="hz-conf am"><div style="flex:1"><b>' + esc(i.c.nome) + '</b><small>' + esc(rotuloPlano(P[i.k])) + ' · aloque o docente na Alocação Curricular</small></div><a class="hz-btn sm" href="' + esc(URLS.alocacao) + '">Ir para a alocação</a></div>'; }) +
+      '</div>';
+  }
+
+  // ---------------------------------------------------------------- detalhe da célula
+  function abrirDetalhe(k) {
+    var p = plano(), par = k.split('-'), dia = diaPorId(+par[0]), t = tempoPorId(+par[1]);
+    var aulas = p.aulas.filter(function (a) { return a.dia === +par[0] && a.t === +par[1]; });
+    var confs = p.conflitos.filter(function (c) { return c.dia === +par[0] && c.tempo === +par[1]; });
+    var m = document.createElement('div'); m.className = 'hz-modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
+    m.innerHTML = '<div><div style="display:flex;justify-content:space-between;align-items:center"><b>' + esc(dia.nome) + ' · ' + t.numero + 'º tempo (' + esc(t.inicio) + '–' + esc(t.fim) + ')</b><button type="button" class="hz-btn sm" data-fechar aria-label="Fechar"><i class="ph ph-x"></i></button></div>' +
+      (aulas.length ? aulas.map(function (a) {
+        var c = compDe(p, a.c) || {}, cc = cor(p, a.c);
+        return '<div class="hz-conf pe" style="border-left:4px solid ' + cc.bd + ';align-items:center"><div style="flex:1"><b>' + esc(c.nome) + '</b><small>' + esc(nomeDoc(c, a.d) || 'Sem professor') + '</small><label style="font-size:12px">Sala/laboratório <input class="hz-inp" data-sala="' + a.id + '" value="' + esc(a.sala) + '" maxlength="60" style="width:150px"' + (PODE ? '' : ' disabled') + '></label></div><button type="button" class="hz-btn sm" data-rem="' + a.id + '"' + (PODE ? '' : ' disabled') + '><i class="ph ph-trash"></i> Remover</button></div>';
+      }).join('') : '<div class="hz-vazio">Nenhum componente neste horário.</div>') +
+      confs.map(function (c) { return '<div class="hz-conf ' + (c.nivel === 'impeditivo' ? 'er' : 'am') + '">' + esc(c.mensagem) + '</div>'; }).join('') + '</div>';
+    document.body.appendChild(m);
+    m.addEventListener('click', function (e) {
+      if (e.target === m || e.target.closest('[data-fechar]')) { m.remove(); return; }
+      var r = e.target.closest('[data-rem]'); if (r) { remover(p, +r.getAttribute('data-rem')); m.remove(); }
+    });
+    m.addEventListener('change', function (e) {
+      var s = e.target.getAttribute && e.target.getAttribute('data-sala');
+      if (s) { var a = p.aulas.filter(function (x) { return x.id === +s; })[0]; if (a && a.sala !== e.target.value) mutar(p, function () { a.sala = e.target.value.trim(); }); }
+    });
+    var f = m.querySelector('button'); if (f) f.focus();
+  }
+
+  // ---------------------------------------------------------------- eventos
+  root.addEventListener('click', function (e) {
+    var t = e.target;
+    var tab = t.closest('[data-modo]'); if (tab) { S.modo = tab.getAttribute('data-modo'); render(); return; }
+    var ab = t.closest('[data-abrir]'); if (ab) { S.atual = ab.getAttribute('data-abrir'); S.modo = 'grade'; S.sel = null; render(); window.scrollTo(0, 0); return; }
+    var q = t.closest('[data-qtd]'); if (q) { S.qtd = +q.getAttribute('data-qtd'); render(); return; }
+    var dc = t.closest('[data-doc]'); if (dc) { var par = dc.getAttribute('data-doc').split(':'); S.docSel[S.atual + ':' + par[0]] = +par[1]; if (S.sel && S.sel.c === +par[0]) S.sel.d = +par[1]; S.cache = {}; render(); e.stopPropagation(); return; }
+    var foco = t.closest('[data-foco]'); if (foco) { var cel = $('.hz-cel[data-cel="' + foco.getAttribute('data-foco') + '"]'); if (cel) { cel.scrollIntoView({ block: 'center', behavior: 'smooth' }); cel.focus(); } return; }
+    var det = t.closest('[data-detalhe]'); if (det) { abrirDetalhe(det.getAttribute('data-detalhe')); return; }
+    var ca = t.closest('[data-aula]'); if (ca) { var c0 = ca.closest('.hz-cel'); abrirDetalhe(c0.getAttribute('data-cel')); return; }
+    var cp = t.closest('.hz-comp[data-comp]');
+    if (cp && S.modo === 'grade') {
+      var cid = +cp.getAttribute('data-comp'), p = plano(), c = compDe(p, cid);
+      S.sel = (S.sel && S.sel.c === cid) ? null : { c: cid, d: docAtivo(p, c) };
+      S.cache = {}; render(); if (!S.sel) pintar(null); return;
+    }
+    var cel2 = t.closest('.hz-cel[data-cel]');
+    if (cel2 && S.modo === 'grade' && S.sel) { clicarCelula(cel2); return; }
+    var ac = t.closest('[data-acao]'); if (!ac) return;
+    var a = ac.getAttribute('data-acao'), p2 = plano();
+    if (a === 'desfazer') desfazer(p2, false); else if (a === 'refazer') desfazer(p2, true);
+    else if (a === 'salvar') salvar(p2, true); else if (a === 'finalizar') finalizar(p2); else if (a === 'reabrir') reabrir(p2);
+    else if (a === 'painel') { S.painel = !S.painel; gravarPref('painel', S.painel ? 'aberto' : 'fechado'); render(); }
+  });
+  function clicarCelula(el) {
+    var p = plano(); if (!S.sel) return;
+    colocar(p, S.sel.c, S.sel.d, +el.getAttribute('data-dia'), +el.getAttribute('data-t'), S.qtd);
+  }
+  root.addEventListener('change', function (e) {
+    var a = e.target.getAttribute('data-acao'), v = e.target.value;
+    if (e.target.getAttribute('data-cmp')) {
+      var k = e.target.getAttribute('data-cmp'), i = S.comparar.indexOf(k);
+      if (e.target.checked && i < 0) S.comparar.push(k); else if (!e.target.checked && i >= 0) S.comparar.splice(i, 1);
+      render(); return;
+    }
+    if (!a) return;
+    if (a === 'plano') { flushSeNecessario(); S.atual = v; S.sel = null; S.cache = {}; render(); }
+    else if (a === 'filtro') { S.filtro = v; render(); } else if (a === 'ordem') { S.ordem = v; render(); }
+    else if (a === 'geral-sit') { S.geral.situacao = v; render(); }
+    else if (a === 'calor-escopo') { S.calorEscopo = v; render(); } else if (a === 'calor-metrica') { S.calorMetrica = v; render(); }
+  });
+  root.addEventListener('input', function (e) {
+    var a = e.target.getAttribute('data-acao'); if (!a) return;
+    var pos = e.target.selectionStart;
+    if (a === 'busca') S.busca = e.target.value; else if (a === 'geral-busca') S.geral.busca = e.target.value; else if (a === 'doc-busca') S.docBusca = e.target.value; else return;
+    render();
+    var novo = $('[data-acao="' + a + '"]'); if (novo) { novo.focus(); try { novo.setSelectionRange(pos, pos); } catch (er) { /* ignora */ } }
+  });
+  function flushSeNecessario() { var p = plano(); if (p && p.dirty) salvar(p, false); }
+
+  // arrastar e soltar
+  root.addEventListener('dragstart', function (e) {
+    var p = plano(), cp = e.target.closest && e.target.closest('.hz-comp[data-comp]'), ca = e.target.closest && e.target.closest('[data-aula]');
+    if (!PODE) { e.preventDefault(); return; }
+    if (ca) {
+      var id = +ca.getAttribute('data-aula'), a = p.aulas.filter(function (x) { return x.id === id; })[0];
+      S.drag = { tipo: 'mover', id: id }; e.dataTransfer.setData('text/plain', 'aula:' + id); e.dataTransfer.effectAllowed = 'move';
+      obterDestinos(p, a.c, a.d, id).then(function (d) { if (S.drag) pintar(d); }).catch(function () { /* sem cores */ });
+    } else if (cp) {
+      var cid = +cp.getAttribute('data-comp'), c = compDe(p, cid);
+      S.drag = { tipo: 'novo', c: cid, d: docAtivo(p, c), kan: cp.hasAttribute('data-kan') };
+      e.dataTransfer.setData('text/plain', 'comp:' + cid); e.dataTransfer.effectAllowed = 'copyMove';
+      if (S.modo === 'grade') obterDestinos(p, cid, S.drag.d).then(function (d) { if (S.drag) pintar(d); }).catch(function () { /* sem cores */ });
+    }
+  });
+  root.addEventListener('dragend', function () { S.drag = null; $$('.hoverdrop,.over,.drop-remover').forEach(function (x) { x.classList.remove('hoverdrop', 'over', 'drop-remover'); }); limparPintura(); renderLeve(); });
+  root.addEventListener('dragover', function (e) {
+    if (!S.drag) return;
+    var cel = e.target.closest('.hz-cel[data-cel]'), pn = e.target.closest('#hz-painel'), col = e.target.closest('.hz-col');
+    if ((cel && S.modo === 'grade') || (pn && S.drag.tipo === 'mover') || (col && S.drag.kan)) {
+      e.preventDefault(); e.dataTransfer.dropEffect = S.drag.tipo === 'mover' ? 'move' : 'copy';
+    }
+    $$('.hoverdrop').forEach(function (x) { if (x !== cel) x.classList.remove('hoverdrop'); }); if (cel) cel.classList.add('hoverdrop');
+    $$('.hz-col.over').forEach(function (x) { if (x !== col) x.classList.remove('over'); }); if (col) col.classList.add('over');
+    if (pn) pn.classList.toggle('drop-remover', S.drag.tipo === 'mover');
+  });
+  root.addEventListener('drop', function (e) {
+    if (!S.drag) return;
+    e.preventDefault();
+    var d = S.drag, p = plano(), cel = e.target.closest('.hz-cel[data-cel]'), pn = e.target.closest('#hz-painel'), col = e.target.closest('.hz-col');
+    S.drag = null; $$('.hoverdrop,.over,.drop-remover').forEach(function (x) { x.classList.remove('hoverdrop', 'over', 'drop-remover'); });
+    if (S.modo === 'kanban' && col && d.tipo === 'novo') { limparPintura(); moverKanban(p, d.c, col.getAttribute('data-col')); return; }
+    if (pn && d.tipo === 'mover') { limparPintura(); remover(p, d.id); return; }
+    if (cel && S.modo === 'grade') {
+      var dia = +cel.getAttribute('data-dia'), t = +cel.getAttribute('data-t');
+      if (d.tipo === 'novo') colocar(p, d.c, d.d, dia, t, S.qtd); else mover(p, d.id, dia, t);
+    }
+    limparPintura();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (document.querySelector('.hz-modal')) { if (e.key === 'Escape') document.querySelector('.hz-modal').remove(); return; }
+    if (e.key === 'Escape') { if (S.sel) { S.sel = null; S.cache = {}; render(); pintar(null); } return; }
+    var p = plano();
+    if ((e.ctrlKey || e.metaKey) && S.modo === 'grade' && p && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) {
+      var k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) { e.preventDefault(); desfazer(p, false); } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); desfazer(p, true); }
+    }
+  });
+  root.addEventListener('keydown', function (e) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.classList) {
+      if (e.target.classList.contains('hz-cel')) { e.preventDefault(); if (S.sel) clicarCelula(e.target); else abrirDetalhe(e.target.getAttribute('data-cel')); }
+      else if (e.target.classList.contains('hz-comp') && S.modo === 'grade') { e.preventDefault(); e.target.click(); }
+    }
+  });
+
+  // barra superior
+  $('#hz-exp-btn').addEventListener('click', function (e) { var m = $('#hz-exp-menu'); m.hidden = !m.hidden; e.currentTarget.setAttribute('aria-expanded', String(!m.hidden)); });
+  document.addEventListener('click', function (e) { if (!e.target.closest('#hz-exp-btn') && !e.target.closest('#hz-exp-menu')) { var m = $('#hz-exp-menu'); if (m) m.hidden = true; } });
+  $('#hz-exp-menu').addEventListener('click', function (e) {
+    var a = e.target.closest('a'); if (a && a.getAttribute('href') === '#') { e.preventDefault(); toast('Salve a grade ao menos uma vez para exportá-la.', 'am'); }
+  });
+  $('#hz-dens').addEventListener('click', function () { S.compacto = !S.compacto; gravarPref('densidade', S.compacto ? 'compacto' : 'confortavel'); render(); });
+  $('#hz-menu').addEventListener('click', function () { document.body.classList.toggle('hz-sem-menu'); gravarPref('sem_menu', document.body.classList.contains('hz-sem-menu') ? '1' : '0'); });
+  $('#hz-full').addEventListener('click', function () { root.classList.toggle('hz-full'); document.body.style.overflow = root.classList.contains('hz-full') ? 'hidden' : ''; });
+  if (lerPref('sem_menu', '0') === '1') document.body.classList.add('hz-sem-menu');
+  window.addEventListener('beforeunload', function (e) {
+    var sujo = CHAVES.some(function (k) { return P[k].dirty; });
+    if (sujo) { e.preventDefault(); e.returnValue = ''; }
+  });
+  var h0 = (window.location.hash || '').replace('#', '');
+  if (h0) { h0.split('&').forEach(function (kv) { var p2 = kv.split('='); if (p2[0] === 'modo' && MODOS.some(function (m) { return m[0] === p2[1]; })) S.modo = p2[1]; if (p2[0] === 'plano' && P[decodeURIComponent(p2[1] || '')]) S.atual = decodeURIComponent(p2[1]); }); }
+  render();
+})();
+</script>
+{% endblock %}
