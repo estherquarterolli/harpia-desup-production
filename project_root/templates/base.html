@@ -100,9 +100,21 @@
                     <i class="ph ph-chalkboard-teacher"></i><span class="sb-label">Professores</span>
                 </a>
                 {% endif %}
-                <a href="{% url 'alloc_curricular' %}" class="sb-link {% if 'alocacao-curricular' in request.path %}is-active{% endif %}">
-                    <i class="ph ph-calendar-check"></i><span class="sb-label">Alocação</span>
-                </a>
+                {% if 'alocacao-curricular' in request.path or request.resolver_match.namespace == 'horarios' %}{% firstof 'open' as sb_aloc_open %}{% endif %}
+                <div class="sb-group {% if sb_aloc_open %}is-open{% endif %}">
+                    <button type="button" class="sb-link sb-group-btn {% if sb_aloc_open %}is-parent{% endif %}" aria-expanded="{% if sb_aloc_open %}true{% else %}false{% endif %}" aria-controls="sbSubAlocacao" onclick="toggleSbGroup(this)">
+                        <i class="ph ph-calendar-check" aria-hidden="true"></i><span class="sb-label">Alocação</span>
+                        <i class="ph ph-caret-down sb-caret" aria-hidden="true"></i>
+                    </button>
+                    <div class="sb-sub" id="sbSubAlocacao" {% if not sb_aloc_open %}hidden{% endif %}>
+                        <a href="{% url 'alloc_curricular' %}" class="sb-link sb-sublink {% if 'alocacao-curricular' in request.path %}is-active{% endif %}" {% if 'alocacao-curricular' in request.path %}aria-current="page"{% endif %}>
+                            <span class="sb-label">Alocação Curricular</span>
+                        </a>
+                        <a href="{% url 'horarios:lista' %}" class="sb-link sb-sublink {% if request.resolver_match.namespace == 'horarios' %}is-active{% endif %}" {% if request.resolver_match.namespace == 'horarios' %}aria-current="page"{% endif %}>
+                            <span class="sb-label">Planejamento de horário</span>
+                        </a>
+                    </div>
+                </div>
                 <a href="{% url 'extra_curricular:pendencia_list' %}" class="sb-link {% if 'extracurriculares' in request.path %}is-active{% endif %}">
                     <i class="ph ph-books"></i><span class="sb-label">Extracurriculares</span>
                 </a>
@@ -435,6 +447,14 @@
         function toggleMobileSidebar() {
             document.getElementById('sidebar').classList.toggle('sidebar-mobile-open');
             document.getElementById('sidebarBackdrop').classList.toggle('active');
+        }
+
+        function toggleSbGroup(btn) {
+            const grupo = btn.parentElement;
+            const aberto = !grupo.classList.contains('is-open');
+            grupo.classList.toggle('is-open', aberto);
+            btn.setAttribute('aria-expanded', aberto ? 'true' : 'false');
+            document.getElementById(btn.getAttribute('aria-controls')).hidden = !aberto;
         }
 
         function closeMobileSidebar() {

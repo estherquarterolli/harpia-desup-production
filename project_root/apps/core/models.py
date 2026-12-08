@@ -512,7 +512,8 @@ class AtividadeEstagioSupervisao(models.Model):
 
 
 class SolicitacaoProfessorExterno(models.Model):
-    """Solicitação à DESUP: cessão de professor de outra unidade ou cadastro de professor novo."""
+    """Solicitação à DESUP: cessão de professor, cadastro de professor novo ou
+    abertura de turma adicional (a partir da segunda turma de uma etapa do CAP)."""
 
     class StatusChoices(models.TextChoices):
         PENDENTE = "PENDENTE", "Pendente"
@@ -523,6 +524,7 @@ class SolicitacaoProfessorExterno(models.Model):
     class TipoChoices(models.TextChoices):
         CESSAO = "CESSAO", "Cessão de professor"
         CADASTRO = "CADASTRO", "Cadastro de professor"
+        TURMA = "TURMA", "Abertura de turma"
 
     tipo = models.CharField(
         max_length=10,
@@ -583,6 +585,22 @@ class SolicitacaoProfessorExterno(models.Model):
     observacao_cadastro = models.TextField(
         blank=True,
         verbose_name="Observações do cadastro",
+    )
+    # Abertura de turma: matriz e etapa (ano) da turma pedida. Ao aprovar, a
+    # DESUP cria a turma na unidade solicitante.
+    matriz = models.ForeignKey(
+        "courses.CurriculumMatrix",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="solicitacoes_turma",
+        verbose_name="Matriz da turma",
+    )
+    etapa = models.CharField(
+        max_length=50,
+        blank=True,
+        verbose_name="Etapa da turma",
+        help_text="Usado nas solicitações de abertura de turma.",
     )
     semestre = models.CharField(
         max_length=6,
@@ -655,6 +673,8 @@ class SolicitacaoProfessorExterno(models.Model):
             erros["professor"] = "Informe o professor e a unidade de origem da cessão."
         if self.tipo == self.TipoChoices.CADASTRO and not self.professor_nome.strip():
             erros["professor_nome"] = "Informe o nome do professor a cadastrar."
+        if self.tipo == self.TipoChoices.TURMA and not (self.matriz_id and self.etapa.strip()):
+            erros["etapa"] = "Informe a matriz e a etapa da turma a abrir."
 
         if self.professor_id and self.unidade_origem_id:
             vinculado = (
@@ -671,7 +691,28 @@ class SolicitacaoProfessorExterno(models.Model):
     def nome_professor(self):
         return self.professor.nome if self.professor_id else " ".join((self.professor_nome or "").split()).title()
 
+    @property
+    def titulo_exibicao(self):
+        """Nome do professor ou, no pedido de turma, a turma pedida (listas da DESUP)."""
+        if self.eh_turma:
+            return f"Nova turma: {self.descricao_turma}"
+        return self.nome_professor
+
+    @property
+    def eh_turma(self):
+        return self.tipo == self.TipoChoices.TURMA
+
+    @property
+    def descricao_turma(self):
+        """Ex.: "1º Ano — MC-AI" (só para solicitações de abertura de turma)."""
+        if not self.eh_turma:
+            return ""
+        matriz = self.matriz.nome if self.matriz_id else ""
+        return f"{self.etapa} — {matriz}" if matriz else self.etapa
+
     def __str__(self):
+        if self.eh_turma:
+            return f"Abertura de turma {self.descricao_turma} para {self.unidade_solicitante.sigla}"
         if self.unidade_origem_id:
             return f"{self.nome_professor}: {self.unidade_origem.sigla} -> {self.unidade_solicitante.sigla}"
         return f"{self.nome_professor}: cadastro para {self.unidade_solicitante.sigla}"

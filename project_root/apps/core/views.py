@@ -1491,7 +1491,7 @@ class SolicitacaoProfessorExternoDesupView(DesupPrioridade1Mixin, TemplateView):
         tipo = self.request.GET.get('tipo', '')
         vinculo = self.request.GET.get('vinculo', '')
         qs = SolicitacaoProfessorExterno.objects.select_related(
-            'professor', 'unidade_solicitante', 'unidade_origem', 'solicitado_por', 'decidido_por'
+            'professor', 'unidade_solicitante', 'unidade_origem', 'solicitado_por', 'decidido_por', 'matriz'
         )
         if status in SolicitacaoProfessorExterno.StatusChoices.values:
             qs = qs.filter(status=status)

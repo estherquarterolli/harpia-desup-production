@@ -264,6 +264,10 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
             }
             if turma_unica:
                 entrada['etapas'] = services.etapas_da_matriz(matriz_selecionada)
+                entrada['etapas_abertura'] = (
+                    services.etapas_para_abertura(matriz_selecionada, unidade_selecionada, user)
+                    if unidade_selecionada is not None else []
+                )
                 entrada['turmas'] = [
                     _linha_turma(turma, cargos_diretivos, outras_unidades) for turma in turmas
                 ]
@@ -364,6 +368,10 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
                     'ha_alocada': ha_alocada,
                     'ch_total': ch_total,
                     'percentual': percentual,
+                    # O cartão mostra o andamento por componente (com docente / ofertados).
+                    'percentual_componentes': _percentual_componentes(
+                        qtd_preenchidos, qtd_ofertados, qtd_pendentes
+                    ),
                     'completa': qtd_total > 0 and qtd_pendentes == 0,
                     # CAP: "Tempos/sem" no lugar de "HA/sem" e quadro de turmas/regentes.
                     'cap': regras.cap,
@@ -649,9 +657,33 @@ class CriarTurmaCapView(LoginRequiredMixin, PerfilRequiredMixin, View):
         erro_janela = _checar_janela(request, unidade, f'turma — {matriz.nome}')
         if erro_janela:
             return erro_janela
+        etapa = request.POST.get('etapa', '')
+        # A partir da 2ª turma da etapa, a unidade pede autorização à DESUP.
+        if services.abertura_exige_autorizacao(matriz, unidade, etapa, request.user):
+            justificativa = request.POST.get('justificativa', '').strip()
+            if not justificativa:
+                return JsonResponse({
+                    'ok': False,
+                    'requer_autorizacao': True,
+                    'message': (
+                        f'Já existe turma de {etapa}. Para abrir outra, peça autorização à DESUP.'
+                    ),
+                }, status=409)
+            try:
+                services.solicitar_abertura_turma(
+                    matriz, unidade, etapa, justificativa, request.user
+                )
+            except services.AlocacaoError as erro:
+                return _resposta_erro(request, erro)
+            return _resposta_ok(
+                request,
+                f'Pedido de nova turma de {etapa} enviado à DESUP. '
+                'A turma será aberta quando a DESUP aprovar.',
+                {'reload': True, 'solicitado': True},
+            )
         try:
             _turma, msg = services.criar_turma_cap(
-                matriz, unidade, request.POST.get('etapa', ''), usuario=request.user
+                matriz, unidade, etapa, usuario=request.user
             )
         except services.AlocacaoError as erro:
             return _resposta_erro(request, erro)

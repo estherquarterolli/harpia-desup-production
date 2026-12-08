@@ -18,7 +18,7 @@
   {% endcomment %}
 
   <!-- Topo: Filtros (a unidade do coordenador não precisa de seletor nem de caixa) -->
-  {% if user.perfil == 'DESUP' or user.is_superuser or matrizes_data %}
+  {% if user.perfil == 'DESUP' or user.is_superuser %}
   <div class="flex flex-wrap items-end gap-4 bg-white rounded-xl shadow-sm border border-slate-100 p-5">
     {% if user.perfil == 'DESUP' or user.is_superuser %}
     <form method="get" class="filter-grid flex-1">
@@ -75,14 +75,6 @@
     {% endif %}
     {% endif %}
 
-    {% if matrizes_data and user.perfil != 'DESUP' and not window_fechada %}
-    <div class="w-full sm:w-auto sm:ml-auto">
-      <button type="button" id="saveAllocBtn" onclick="openAllocSavedModal()" class="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#025c9f] hover:bg-[#153e70] text-white font-bold px-5 py-2.5 rounded-xl shadow-md transition-all hover:-translate-y-0.5 text-sm">
-          <i class="ph ph-floppy-disk text-lg" id="saveAllocIcon"></i>
-          <span id="saveAllocLabel">Salvar Alocações</span>
-      </button>
-    </div>
-    {% endif %}
   </div>
   {% endif %}
 
@@ -108,62 +100,51 @@
     .ah-eixos{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,340px));gap:1rem;align-items:start}
     .ah-root[data-modo="lista"] .ah-eixos{grid-template-columns:1fr}
     .ah-eixo{background:#fff;border:1px solid #e2e8f0;border-radius:1rem;box-shadow:0 1px 2px rgba(15,23,42,.05);overflow:hidden}
-    .ah-eixo-cab{width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .7rem;padding:.8rem 1rem;background:var(--ah-azul);color:#fff;border:0;cursor:pointer;text-align:left}
-    .ah-eixo-cab h3{flex:1;font-size:1rem;font-weight:900;line-height:1.2;display:flex;align-items:center;gap:.5rem;margin:0}
-    .ah-eixo-meta{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;width:100%;order:3}
-    .ah-pill{display:inline-flex;align-items:center;gap:.25rem;border-radius:999px;padding:.12rem .55rem;font-size:.68rem;font-weight:800;background:rgba(255,255,255,.18);color:#fff}
-    .ah-pill.warn{background:#ffedd5;color:#c2410c}
-    .ah-pill.ok{background:#d1fae5;color:#047857}
-    .ah-caret{transition:transform .15s}
-    .ah-eixo-cab[aria-expanded="false"] .ah-caret{transform:rotate(-90deg)}
+    .ah-eixo-cab{display:flex;align-items:center;box-sizing:border-box;height:3.9rem;padding:.6rem 1rem;background:var(--ah-azul);color:#fff}
+    .ah-eixo-cab h3{font-size:1rem;font-weight:900;line-height:1.2;display:flex;align-items:center;gap:.5rem;margin:0;min-width:0}
+    .ah-eixo-cab h3 span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
     .ah-eixo-corpo{padding:.9rem}
     .ah-grid{display:grid;gap:.7rem;grid-template-columns:minmax(0,1fr)}
     .ah-head{min-width:0}
-    .ah-card{position:relative;box-sizing:border-box;height:14.5rem;border:1px solid #e2e8f0;border-radius:.9rem;padding:.8rem .9rem;background:#fff;display:flex;flex-direction:column;gap:.5rem}
+    .ah-card{position:relative;box-sizing:border-box;height:13.75rem;border:1px solid #e2e8f0;border-radius:.9rem;padding:.9rem 1rem;background:#fff;display:flex;flex-direction:column;gap:.8rem}
     .ah-root[data-modo="periodos"] .ah-card,.ah-root[data-modo="pendencias"] .ah-card{height:17.5rem}
     .ah-card:hover{border-color:#93c5fd;box-shadow:0 2px 8px rgba(2,92,159,.08)}
     .ah-card.pend{border-left:4px solid #f97316}
     .ah-card.comp{border-left:4px solid #10b981}
-    .ah-titulo{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.5em;font-size:.95rem;font-weight:900;line-height:1.25;color:var(--ah-azul);text-decoration:none}
+    .ah-titulo{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.5em;font-size:1rem;font-weight:900;line-height:1.25;color:var(--ah-azul);text-decoration:none}
+    .ah-mod{margin:.2rem 0 0;font-size:.74rem;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .ah-sigla{font-size:.7rem;font-weight:700;color:#475569}
+    .ah-prog-bloco{display:flex;flex-direction:column;gap:.35rem}
+    .ah-prog-topo{display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;font-size:.72rem;font-weight:700;color:#64748b}
+    .ah-prog-topo b{font-size:.9rem;font-weight:900;color:#1e293b}
     .ah-titulo:hover{color:var(--ah-azul-esc);text-decoration:underline}
-    .ah-sub>span:first-child{overflow:hidden;text-overflow:ellipsis;min-width:0}
-    .ah-sub{display:flex;flex-wrap:nowrap;overflow:hidden;white-space:nowrap;gap:.3rem .5rem;align-items:center;font-size:.7rem;color:#64748b;margin-top:.15rem}
+    .ah-sub{display:flex;flex-wrap:nowrap;overflow:hidden;white-space:nowrap;gap:.35rem .5rem;align-items:center;font-size:.7rem;color:#64748b;margin-top:.45rem}
     .ah-turno{border-radius:.4rem;padding:.05rem .4rem;font-size:.62rem;font-weight:900;text-transform:uppercase;letter-spacing:.04em;border:1px solid #e2e8f0;background:#f1f5f9;color:#475569}
     .ah-turno.M{background:#fffbeb;color:#b45309;border-color:#fde68a}
     .ah-turno.T{background:#f0f9ff;color:#0369a1;border-color:#bae6fd}
     .ah-turno.N{background:#eef2ff;color:#4338ca;border-color:#c7d2fe}
-    .ah-ind{display:flex;flex-wrap:nowrap;gap:.35rem}
-    .ah-ind span{display:inline-flex;flex-direction:column;flex:1 1 0;min-width:0;border:1px solid #f1f5f9;background:#f8fafc;border-radius:.6rem;padding:.25rem .5rem}
-    .ah-ind small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .ah-ind b{font-size:.82rem;font-weight:900;color:#1e293b;line-height:1.1}
-    .ah-ind small{font-size:.58rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#94a3b8}
-    .ah-ind .pendv b{color:#c2410c}
     .ah-prog{display:flex;align-items:center;gap:.5rem}
     .ah-barra{flex:1;height:8px;border-radius:999px;background:#f1f5f9;overflow:hidden}
     .ah-barra div{height:100%;border-radius:999px}
     .ah-pct{font-size:.78rem;font-weight:900;min-width:2.4rem;text-align:right}
-    .ah-acts{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.1rem}
-    .ah-a{display:inline-flex;align-items:center;gap:.3rem;border-radius:.7rem;padding:.38rem .7rem;font-size:.72rem;font-weight:800;text-decoration:none;border:1px solid transparent}
+    .ah-acts{display:flex;gap:.5rem;margin-top:auto}
+    .ah-a{flex:1 1 0;justify-content:center;display:inline-flex;align-items:center;gap:.35rem;border-radius:.7rem;padding:.5rem .7rem;font-size:.78rem;font-weight:800;text-decoration:none;border:1px solid transparent}
     .ah-a.pri{background:var(--ah-azul);color:#fff}.ah-a.pri:hover{background:var(--ah-azul-esc)}
     .ah-a.sec{background:#fff;color:var(--ah-azul);border-color:#bfdbfe}.ah-a.sec:hover{background:#eff6ff}
-    .ah-per{display:none;flex-wrap:wrap;align-content:flex-start;gap:.3rem;height:3.3rem;overflow-y:auto;padding-top:.45rem;border-top:1px dashed #e2e8f0}
+    .ah-per{display:none;flex-wrap:wrap;align-content:flex-start;gap:.3rem;max-height:3.6rem;overflow-y:auto;padding-top:.45rem;border-top:1px dashed #e2e8f0}
     .ah-p{display:inline-flex;align-items:center;gap:.3rem;border-radius:.55rem;padding:.2rem .5rem;font-size:.68rem;font-weight:800;text-decoration:none;border:1px solid #e2e8f0;background:#f8fafc;color:#475569}
     .ah-p.pend{background:#fff7ed;border-color:#fed7aa;color:#c2410c}
     .ah-p.ok{background:#ecfdf5;border-color:#a7f3d0;color:#047857}
     .ah-p:hover{filter:brightness(.96)}
-    .ah-det{margin-top:auto}
-    .ah-det-corpo{position:absolute;left:.5rem;right:.5rem;bottom:2.4rem;z-index:5;background:#fff;border:1px solid #cbd5e1;border-radius:.7rem;padding:.6rem .7rem;box-shadow:0 6px 18px rgba(15,23,42,.15)}
-    .ah-det summary{cursor:pointer;font-size:.72rem;font-weight:800;color:#64748b;list-style:none;display:flex;align-items:center;gap:.25rem}
-    .ah-det summary::-webkit-details-marker{display:none}
-    .ah-det[open] summary i{transform:rotate(180deg)}
-    .ah-det-corpo{font-size:.72rem;color:#64748b;display:grid;gap:.25rem}
     .ah-root[data-modo="periodos"] .ah-per,.ah-root[data-modo="pendencias"] .ah-per{display:flex}
     .ah-root[data-modo="pendencias"] .ah-p:not(.pend){display:none}
     .ah-root[data-modo="lista"] .ah-grid{grid-template-columns:1fr;gap:.4rem}
-    .ah-root[data-modo="lista"] .ah-card{height:auto;display:grid;grid-template-columns:minmax(0,2.4fr) auto minmax(110px,1fr) auto;align-items:center;gap:.8rem;padding:.5rem .8rem}
-    .ah-root[data-modo="lista"] .ah-det,.ah-root[data-modo="lista"] .ah-per{display:none}
-    .ah-root[data-modo="lista"] .ah-ind small{display:none}
-    .ah-root[data-modo="lista"] .ah-ind span{flex-direction:row;gap:.25rem;min-width:0;padding:.15rem .45rem}
+    .ah-root[data-modo="lista"] .ah-card{height:auto;display:grid;grid-template-columns:minmax(0,2fr) minmax(150px,1fr) auto;align-items:center;gap:.9rem;padding:.55rem .9rem}
+    .ah-root[data-modo="lista"] .ah-per,.ah-root[data-modo="lista"] .ah-mod{display:none}
+    .ah-root[data-modo="lista"] .ah-sub{margin-top:.2rem}
+    .ah-root[data-modo="lista"] .ah-titulo{min-height:0}
+    .ah-root[data-modo="lista"] .ah-acts{margin-top:0}
+    .ah-root[data-modo="lista"] .ah-a{flex:0 0 auto}
     @media (max-width:900px){.ah-root[data-modo="lista"] .ah-card{grid-template-columns:1fr}.ah-conta{margin-left:0}}
     .ah-vazio{display:none;text-align:center;padding:3rem 1rem;color:#94a3b8;background:#fff;border:1px dashed #cbd5e1;border-radius:1rem}
   </style>
@@ -201,11 +182,10 @@
       </select>
       <div class="ah-modos" role="group" aria-label="Modo de visualização">
         <button type="button" data-modo="cards" aria-pressed="true" title="Grade de cartões"><i class="ph ph-squares-four"></i>Cartões</button>
-        <button type="button" data-modo="lista" aria-pressed="false" title="Lista compacta"><i class="ph ph-list-bullets"></i>Lista</button>
+        <button type="button" data-modo="lista" aria-pressed="false" title="Lista compacta"><i class="ph ph-rows"></i>Lista</button>
         <button type="button" data-modo="periodos" aria-pressed="false" title="Expandido por período"><i class="ph ph-stack"></i>Períodos</button>
         <button type="button" data-modo="pendencias" aria-pressed="false" title="Somente pendências"><i class="ph ph-warning-circle"></i>Pendências</button>
       </div>
-      <button type="button" class="ah-btn" id="ahExpandir" title="Expandir ou recolher todos os eixos"><i class="ph ph-arrows-vertical"></i><span>Recolher eixos</span></button>
       <button type="button" class="ah-btn ah-oculto" id="ahLimpar"><i class="ph ph-x"></i>Limpar filtros</button>
       <span class="ah-conta" id="ahContagem" aria-live="polite"></span>
     </div>
@@ -213,16 +193,9 @@
     <div class="ah-eixos">
     {% for g in grupos_cards %}
     <section class="ah-eixo" data-eixo="{{ g.codigo }}" aria-label="{{ g.nome }}">
-      <button type="button" class="ah-eixo-cab" aria-expanded="true" aria-controls="ah-corpo-{{ g.codigo }}">
-        <h3><i class="ph {% if g.codigo == 'SUPERIOR' %}ph-graduation-cap{% else %}ph-student{% endif %} text-xl" aria-hidden="true"></i>{{ g.nome }}</h3>
-        <span class="ah-eixo-meta">
-          <span class="ah-pill"><span class="ah-n-vis">{{ g.total }}</span>/{{ g.total }} matriz{{ g.total|pluralize:",es" }}</span>
-          <span class="ah-pill">{{ g.completas }} concluída{{ g.completas|pluralize }}</span>
-          {% if g.pendentes %}<span class="ah-pill warn">{{ g.pendentes }} pendente{{ g.pendentes|pluralize }}</span>{% else %}<span class="ah-pill ok"><i class="ph ph-check-circle"></i>Preenchida</span>{% endif %}
-          <span class="ah-pill">{{ g.percentual }}%</span>
-        </span>
-        <i class="ph ph-caret-down ah-caret text-lg" aria-hidden="true"></i>
-      </button>
+      <div class="ah-eixo-cab">
+        <h3 title="{{ g.nome }}"><i class="ph {% if g.codigo == 'SUPERIOR' %}ph-graduation-cap{% else %}ph-student{% endif %} text-xl" aria-hidden="true"></i><span>{{ g.nome }}</span></h3>
+      </div>
       <div class="ah-eixo-corpo" id="ah-corpo-{{ g.codigo }}">
         <div class="ah-grid">
           {% for card in g.cards %}
@@ -234,49 +207,36 @@
             <div class="ah-head">
               <a class="ah-titulo" href="?unidade_id={{ unidade_selecionada_id }}&matriz_id={{ card.matriz.id }}"
                  title="Abrir alocação de {{ card.nome_exibicao }} ({{ card.turno_display }})">{{ card.nome_exibicao }}</a>
+              <p class="ah-mod" title="{{ card.modalidade_nome }}">{{ card.modalidade_nome }}</p>
               <div class="ah-sub">
-                <span>{{ card.modalidade_nome }}</span>
-                <span class="ah-turno {{ card.matriz.turno }}"><i class="ph ph-clock"></i> {{ card.turno_display }}</span>
-                {% if card.matriz.curso %}<span>{{ card.matriz.curso.sigla }}</span>{% endif %}
+                <span class="ah-turno {{ card.matriz.turno }}"><i class="ph ph-clock" aria-hidden="true"></i> {{ card.turno_display }}</span>
+                {% if card.matriz.curso %}<span class="ah-sigla">{{ card.matriz.curso.sigla }}</span>{% endif %}
               </div>
             </div>
-            <div class="ah-ind">
-              <span><b>{{ card.preenchidos }}/{{ card.ofertados }}</b><small>Componentes</small></span>
-              <span>
-                {% if card.cap %}<b>{{ card.ha_alocada|floatformat:"-1" }}/{{ card.ha_total|floatformat:"-1" }}</b><small>{{ card.rotulo_credito_curto }}</small>
-                {% else %}<b>{{ card.ha_alocada|floatformat:0 }}/{{ card.ha_total|floatformat:0 }}h</b><small>Tempos (HA/sem)</small>{% endif %}
-              </span>
-              <span class="{% if card.pendentes %}pendv{% endif %}"><b>{{ card.pendentes }}</b><small>Pendências</small></span>
-            </div>
-            <div class="ah-prog" title="Carga preenchida">
-              <div class="ah-barra"><div style="width:{{ card.percentual }}%;background-color:{% if card.completa %}#10b981{% else %}#025c9f{% endif %};"></div></div>
-              <span class="ah-pct" style="color:{% if card.completa %}#047857{% else %}#025c9f{% endif %};">{{ card.percentual }}%</span>
+            <div class="ah-prog-bloco">
+              <div class="ah-prog-topo">
+                <span>Componentes com docente</span>
+                <b>{{ card.preenchidos }}/{{ card.ofertados }}</b>
+              </div>
+              <div class="ah-prog" role="progressbar" aria-label="Componentes com docente" aria-valuenow="{{ card.percentual_componentes }}" aria-valuemin="0" aria-valuemax="100">
+                <div class="ah-barra"><div style="width:{{ card.percentual_componentes }}%;background-color:{% if card.completa %}#10b981{% else %}#025c9f{% endif %};"></div></div>
+                <span class="ah-pct" style="color:{% if card.completa %}#047857{% else %}#025c9f{% endif %};">{{ card.percentual_componentes }}%</span>
+              </div>
             </div>
             <div class="ah-acts">
-              <a class="ah-a pri" href="?unidade_id={{ unidade_selecionada_id }}&matriz_id={{ card.matriz.id }}"><i class="ph ph-arrow-square-out"></i>Alocação</a>
-              <a class="ah-a sec" href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}" title="Planejamento de Horários desta matriz"><i class="ph ph-calendar-dots"></i>Horários</a>
+              <a class="ah-a pri" href="?unidade_id={{ unidade_selecionada_id }}&matriz_id={{ card.matriz.id }}"><i class="ph ph-calendar-check" aria-hidden="true"></i>Alocação</a>
+              <a class="ah-a sec" href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&de=alocacao" title="Planejamento de horário desta matriz"><i class="ph ph-calendar-dots" aria-hidden="true"></i>Horários</a>
             </div>
             <div class="ah-per" aria-label="Períodos de {{ card.nome_exibicao }}">
               {% for p in card.periodos %}
               <a class="ah-p {% if p.pendentes %}pend{% else %}ok{% endif %}"
-                 href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&plano={{ p.periodo|urlencode }}"
-                 title="{{ p.rotulo }}: {{ p.preenchidos }}/{{ p.total }} componentes{% if p.pendentes %} · {{ p.pendentes }} pendente(s){% endif %} — abrir planejamento de horários">
+                 href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&de=alocacao&plano={{ p.periodo|urlencode }}"
+                 title="{{ p.rotulo }}: {{ p.preenchidos }}/{{ p.total }} componentes{% if p.pendentes %} · {{ p.pendentes }} pendente(s){% endif %} — abrir planejamento de horário">
                 {% if p.periodo.isdigit %}{{ p.rotulo }}º{% else %}{{ p.rotulo }}{% endif %}
                 <span>{{ p.preenchidos }}/{{ p.total }}</span>
               </a>
               {% endfor %}
             </div>
-            <details class="ah-det">
-              <summary><i class="ph ph-caret-down"></i>Detalhes da matriz</summary>
-              <div class="ah-det-corpo">
-                {% if card.matriz.curso %}<span>{{ card.matriz.curso.sigla }} — {{ card.matriz.curso.nome }}</span>{% endif %}
-                <span>{{ card.total_componentes }} componente{{ card.total_componentes|pluralize }}{% if card.nao_oferecidos %} · {{ card.nao_oferecidos }} não oferecido{{ card.nao_oferecidos|pluralize }}{% endif %} · CH total {{ card.ch_total|floatformat:"-1" }}h</span>
-                {% if card.turma_unica %}
-                <span><i class="ph ph-users-three"></i>
-                  {% if card.total_turmas %}{{ card.total_turmas }} turma(s) · {{ card.turmas_com_regente }} com regente{% else %}Nenhuma turma criada{% endif %}</span>
-                {% endif %}
-              </div>
-            </details>
           </article>
           {% endfor %}
         </div>
@@ -302,30 +262,53 @@
 
   {% for item in matrizes_data %}
   <div class="mb-8 space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex flex-wrap items-center gap-3">
-        <a href="?unidade_id={{ unidade_selecionada_id }}"
-           class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50 hover:text-[#025c9f] transition-colors shadow-sm">
-          <i class="ph ph-arrow-left text-base"></i>
-          Voltar às matrizes
-        </a>
-        <a href="{% url 'horarios:planejamento' item.matriz.id %}?unidade_id={{ unidade_selecionada_id }}"
-           class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-white text-xs font-bold text-[#025c9f] hover:bg-blue-50 transition-colors shadow-sm"
-           title="Planejar os horários desta matriz (grade semanal)">
-          <i class="ph ph-calendar-dots text-base"></i>
-          Planejamento de Horários
-        </a>
-        <h3 class="text-lg font-black text-[#025c9f] uppercase tracking-wide flex items-center gap-2">
-          <i class="ph ph-file-text text-xl text-[#025c9f]"></i>
-          {{ item.matriz.nome|default:item.matriz.curso.sigla }} — {{ item.matriz.curso.sigla }}
-          {% if item.matriz.turno %}
-          <span class="px-2.5 py-0.5 rounded-lg text-xs font-black bg-blue-50 text-[#025c9f] border border-blue-200 normal-case">
-            {{ item.matriz.get_turno_display }}
-          </span>
-          {% endif %}
-        </h3>
+    <header class="ac-cab">
+      <a href="?unidade_id={{ unidade_selecionada_id }}" class="ac-voltar" title="Voltar às matrizes" aria-label="Voltar às matrizes">
+        <i class="ph ph-arrow-left" aria-hidden="true"></i>
+      </a>
+      <div class="ac-cab-nome">
+        <span class="ac-cab-trilha">Alocação Curricular{% if unidade_selecionada %} · {{ unidade_selecionada.sigla }}{% endif %}</span>
+        <h2>
+          <span class="ac-cab-titulo">{{ item.matriz.nome|default:item.matriz.curso.sigla }}</span>
+          {% if item.matriz.curso %}<span class="ac-cab-sigla">{{ item.matriz.curso.sigla }}</span>{% endif %}
+          {% if item.matriz.turno %}<span class="ac-cab-turno">{{ item.matriz.get_turno_display }}</span>{% endif %}
+        </h2>
       </div>
-    </div>
+      <div class="ac-cab-acoes">
+        <a href="{% url 'horarios:planejamento' item.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&de=alocacao_matriz"
+           class="ac-cab-btn" title="Planejar os horários desta matriz (grade semanal)">
+          <i class="ph ph-calendar-dots" aria-hidden="true"></i>
+          Planejamento de horário
+        </a>
+        {% if user.perfil != 'DESUP' and not window_fechada %}
+        <button type="button" id="saveAllocBtn" onclick="openAllocSavedModal()" class="ac-cab-btn pri">
+          <i class="ph ph-floppy-disk" id="saveAllocIcon" aria-hidden="true"></i>
+          <span id="saveAllocLabel">Salvar Alocações</span>
+        </button>
+        {% endif %}
+      </div>
+    </header>
+    <style>
+      .ac-cab{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1rem;background:#fff;border:1px solid #e2e8f0;border-radius:1rem;padding:.75rem 1rem;box-shadow:0 1px 2px rgba(15,23,42,.05)}
+      .ac-voltar{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:2.25rem;height:2.25rem;border-radius:999px;color:#64748b;text-decoration:none;transition:background-color .12s,color .12s}
+      .ac-voltar:hover{background:#eff6ff;color:#025c9f}
+      .ac-voltar:focus-visible{outline:3px solid #f59e0b;outline-offset:1px}
+      .ac-voltar i{font-size:1.15rem}
+      .ac-cab-nome{min-width:0;flex:1 1 16rem}
+      .ac-cab-trilha{display:block;font-size:.68rem;font-weight:700;color:#94a3b8;letter-spacing:.02em}
+      .ac-cab-nome h2{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .6rem;line-height:1.2}
+      .ac-cab-titulo{font-size:1.15rem;font-weight:900;color:#025c9f;letter-spacing:.01em}
+      .ac-cab-sigla{font-size:.8rem;font-weight:700;color:#64748b}
+      .ac-cab-turno{border-radius:.45rem;padding:.08rem .5rem;font-size:.7rem;font-weight:800;background:#eff6ff;color:#025c9f;border:1px solid #bfdbfe}
+      .ac-cab-acoes{display:flex;flex-wrap:wrap;gap:.5rem;margin-left:auto}
+      .ac-cab-btn{display:inline-flex;align-items:center;gap:.4rem;border-radius:.75rem;padding:.55rem .95rem;font-size:.8rem;font-weight:800;text-decoration:none;border:1px solid #bfdbfe;background:#fff;color:#025c9f;cursor:pointer;transition:background-color .12s}
+      .ac-cab-btn:hover{background:#eff6ff}
+      .ac-cab-btn.pri{background:#025c9f;border-color:#025c9f;color:#fff;box-shadow:0 2px 6px rgba(2,92,159,.25)}
+      .ac-cab-btn.pri:hover{background:#153e70}
+      .ac-cab-btn.pri.bg-green-700{background:#15803d;border-color:#15803d}
+      .ac-cab-btn i{font-size:1.05rem}
+      @media (max-width:640px){.ac-cab-acoes{width:100%}.ac-cab-btn{flex:1 1 auto;justify-content:center}}
+    </style>
 
     <!-- Filtros dentro da alocação da matriz -->
     <div class="flex flex-wrap items-end gap-4 bg-white rounded-xl shadow-sm border border-slate-100 p-4">
@@ -421,16 +404,30 @@
         </tbody>
       </table>
       {% if user.perfil == 'DESUP' or user.perfil == 'COORDENADOR_UNIDADE' %}
-      <div class="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
-        <span class="text-xs font-bold text-slate-500 uppercase">Adicionar turma:</span>
-        {% for etapa in item.etapas %}
-        <button type="button" class="ac-turma-acao inline-flex items-center gap-1 rounded border border-dashed border-slate-300 px-2.5 py-1 text-xs font-bold text-[#025c9f] hover:border-[#025c9f] hover:bg-blue-50 transition-colors"
-                data-url="{% url 'criar_turma_cap' pk=item.matriz.id %}" data-etapa="{{ etapa }}"
+      <div class="ac-add-turmas">
+        <span class="ac-add-rotulo">Adicionar turma:</span>
+        {% for e in item.etapas_abertura %}
+        {% if e.pendente %}
+        <span class="ac-etapa-btn aguardando" title="Pedido de nova turma de {{ e.etapa }} aguardando a DESUP">
+          <i class="ph ph-hourglass" aria-hidden="true"></i> {{ e.etapa }}
+          <span class="ac-etapa-tag">Aguardando DESUP</span>
+        </span>
+        {% else %}
+        <button type="button" class="ac-turma-acao ac-etapa-btn{% if e.requer_autorizacao %} autorizacao{% endif %}"
+                data-url="{% url 'criar_turma_cap' pk=item.matriz.id %}" data-etapa="{{ e.etapa }}"
+                {% if e.requer_autorizacao %}data-requer-autorizacao="true" data-turmas="{{ e.turmas }}"
+                title="{{ e.etapa }} já tem {{ e.turmas }} turma{{ e.turmas|pluralize }}. A próxima precisa de autorização da DESUP."{% endif %}
                 {% if window_fechada and user.perfil != 'DESUP' %}data-window-lock="true"{% endif %}>
-          <i class="ph ph-plus-circle text-sm" aria-hidden="true"></i> {{ etapa }}
+          <i class="ph {% if e.requer_autorizacao %}ph-lock-key{% else %}ph-plus-circle{% endif %}" aria-hidden="true"></i> {{ e.etapa }}
+          {% if e.requer_autorizacao %}<span class="ac-etapa-tag">Pedir à DESUP</span>{% endif %}
         </button>
+        {% endif %}
         {% endfor %}
       </div>
+      {% if user.perfil == 'COORDENADOR_UNIDADE' %}
+      <p class="ac-add-nota"><i class="ph ph-info" aria-hidden="true"></i>
+        A primeira turma de cada ano é aberta aqui. A partir da segunda, o pedido vai para a DESUP (Solicitações) e a turma é aberta quando ela aprovar.</p>
+      {% endif %}
       {% endif %}
     </div>
     {% endif %}
@@ -533,6 +530,58 @@
 <template id="acSlotTemplate">{% include 'allocations/partials/_slot_docente.html' with comp=None linha=None extra=True nova=True %}</template>
 
 {# Aviso discreto do salvamento automático #}
+{# Pedido de autorização à DESUP para abrir a 2ª turma (ou mais) de uma etapa do CAP #}
+<div id="acTurmaAutorizacao" class="ac-modal" hidden role="dialog" aria-modal="true" aria-labelledby="acTurmaAutTitulo">
+  <form class="ac-modal-caixa" novalidate>
+    <div class="ac-modal-topo">
+      <span class="ac-modal-icone"><i class="ph ph-lock-key" aria-hidden="true"></i></span>
+      <div>
+        <h2 id="acTurmaAutTitulo">Nova turma de <span data-etapa-nome></span></h2>
+        <p data-aviso></p>
+      </div>
+      <button type="button" class="ac-modal-x" data-fechar aria-label="Fechar"><i class="ph ph-x"></i></button>
+    </div>
+    <p class="ac-modal-texto">Abrir mais de uma turma por ano depende de autorização da DESUP. O pedido vai para o canal de <b>Solicitações</b> da DESUP e a turma é criada assim que ela aprovar.</p>
+    <label for="acTurmaJustificativa" class="ac-modal-rotulo">Justificativa para a DESUP</label>
+    <textarea id="acTurmaJustificativa" rows="4" maxlength="2000" placeholder="Ex.: 38 alunos matriculados no 1º Ano; a sala comporta 30."></textarea>
+    <p class="ac-modal-erro" data-erro role="alert"></p>
+    <div class="ac-modal-acoes">
+      <button type="button" class="ac-mbtn" data-fechar>Cancelar</button>
+      <button type="submit" class="ac-mbtn pri"><i class="ph ph-paper-plane-tilt" aria-hidden="true"></i> Enviar pedido à DESUP</button>
+    </div>
+  </form>
+</div>
+<style>
+  .ac-add-turmas{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.75rem 1rem;border-top:1px solid #f1f5f9}
+  .ac-add-rotulo{font-size:.72rem;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.04em}
+  .ac-etapa-btn{display:inline-flex;align-items:center;gap:.3rem;border:1px dashed #cbd5e1;border-radius:.5rem;padding:.3rem .65rem;font-size:.75rem;font-weight:800;color:#025c9f;background:#fff;cursor:pointer;transition:background-color .12s,border-color .12s}
+  .ac-etapa-btn:hover{border-color:#025c9f;background:#eff6ff}
+  .ac-etapa-btn.autorizacao{border-style:solid;border-color:#fcd34d;background:#fffbeb;color:#92400e}
+  .ac-etapa-btn.autorizacao:hover{background:#fef3c7}
+  .ac-etapa-btn.aguardando{border-style:solid;border-color:#e2e8f0;background:#f8fafc;color:#64748b;cursor:default}
+  .ac-etapa-tag{border-radius:999px;padding:0 .45rem;font-size:.62rem;font-weight:800;background:rgba(0,0,0,.06)}
+  .ac-add-nota{display:flex;gap:.35rem;align-items:flex-start;margin:0;padding:0 1rem .8rem;font-size:.72rem;color:#64748b}
+  .ac-modal{position:fixed;inset:0;z-index:160;display:flex;align-items:center;justify-content:center;padding:1rem;background:rgba(15,23,42,.45)}
+  .ac-modal[hidden]{display:none}
+  .ac-modal-caixa{width:min(520px,100%);background:#fff;border-radius:1rem;box-shadow:0 20px 50px rgba(15,23,42,.25);padding:1.25rem;display:flex;flex-direction:column;gap:.6rem}
+  .ac-modal-topo{display:flex;gap:.75rem;align-items:flex-start}
+  .ac-modal-topo h2{margin:0;font-size:1.05rem;font-weight:900;color:#1e293b}
+  .ac-modal-topo p{margin:.15rem 0 0;font-size:.8rem;color:#92400e;font-weight:600}
+  .ac-modal-icone{flex-shrink:0;width:2.5rem;height:2.5rem;border-radius:.75rem;display:inline-flex;align-items:center;justify-content:center;background:#fef3c7;color:#b45309;font-size:1.3rem}
+  .ac-modal-x{margin-left:auto;border:0;background:transparent;color:#94a3b8;font-size:1.2rem;cursor:pointer;padding:.25rem}
+  .ac-modal-x:hover{color:#475569}
+  .ac-modal-texto{margin:0;font-size:.82rem;color:#475569;line-height:1.45}
+  .ac-modal-rotulo{font-size:.72rem;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.04em}
+  .ac-modal textarea{width:100%;border:1px solid #cbd5e1;border-radius:.6rem;padding:.6rem .7rem;font-size:.88rem;resize:vertical;outline:none}
+  .ac-modal textarea:focus{border-color:#025c9f;box-shadow:0 0 0 3px rgba(2,92,159,.12)}
+  .ac-modal-erro{margin:0;min-height:1em;font-size:.75rem;font-weight:700;color:#dc2626}
+  .ac-modal-acoes{display:flex;justify-content:flex-end;gap:.5rem}
+  .ac-mbtn{display:inline-flex;align-items:center;gap:.35rem;border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:.65rem;padding:.5rem .9rem;font-size:.82rem;font-weight:800;cursor:pointer}
+  .ac-mbtn:hover{background:#f8fafc}
+  .ac-mbtn.pri{background:#025c9f;border-color:#025c9f;color:#fff}
+  .ac-mbtn.pri:hover{background:#153e70}
+  .ac-mbtn:disabled{opacity:.6;cursor:wait}
+</style>
 <div id="allocToast" class="pointer-events-none fixed bottom-5 right-5 z-[150] hidden items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white shadow-lg" role="status" aria-live="polite"></div>
 
 {# Popup de confirmação genérico (substitui o confirm() do navegador) #}
@@ -1397,9 +1446,70 @@
     return t ? t.substring('csrftoken='.length) : '';
   }
   const UNIDADE = '{{ unidade_selecionada_id|default:"" }}';
+  // Pedido de autorização (2ª turma em diante): modal com a justificativa.
+  const modalTurma = document.getElementById('acTurmaAutorizacao');
+  function pedirAutorizacao(btn, mensagem) {
+    if (!modalTurma) return;
+    modalTurma.querySelector('[data-etapa-nome]').textContent = btn.dataset.etapa || '';
+    const aviso = modalTurma.querySelector('[data-aviso]');
+    aviso.textContent = mensagem || ('Já existe turma de ' + (btn.dataset.etapa || 'esta etapa') + ' nesta unidade.');
+    const campo = modalTurma.querySelector('textarea');
+    const erro = modalTurma.querySelector('[data-erro]');
+    campo.value = ''; erro.textContent = '';
+    modalTurma.hidden = false;
+    setTimeout(function () { campo.focus(); }, 30);
+    modalTurma._btn = btn;
+  }
+  if (modalTurma) {
+    const fechar = function () { modalTurma.hidden = true; if (modalTurma._btn) modalTurma._btn.focus(); };
+    modalTurma.addEventListener('click', function (e) {
+      if (e.target === modalTurma || e.target.closest('[data-fechar]')) fechar();
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !modalTurma.hidden) fechar(); });
+    modalTurma.querySelector('form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      const campo = modalTurma.querySelector('textarea');
+      const texto = campo.value.trim();
+      if (!texto) { modalTurma.querySelector('[data-erro]').textContent = 'Explique por que a nova turma é necessária.'; campo.focus(); return; }
+      enviarTurma(modalTurma._btn, texto, modalTurma.querySelector('[type=submit]'));
+    });
+  }
+  async function enviarTurma(btn, justificativa, botaoEnvio) {
+    const params = new URLSearchParams();
+    if (btn.dataset.etapa) params.set('etapa', btn.dataset.etapa);
+    if (UNIDADE) params.set('unidade_id', UNIDADE);
+    if (justificativa) params.set('justificativa', justificativa);
+    const alvo = botaoEnvio || btn;
+    alvo.disabled = true;
+    try {
+      const resp = await fetch(btn.dataset.url, {
+        method: 'POST',
+        headers: {
+          'X-CSRFToken': csrf(),
+          'X-Requested-With': 'XMLHttpRequest',
+          'Accept': 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: params.toString(),
+      });
+      if (resp.status === 403 || resp.redirected) { window.location.reload(); return; }
+      const data = await resp.json();
+      if (data.requer_autorizacao) { alvo.disabled = false; pedirAutorizacao(btn, data.message); return; }
+      if (!resp.ok || !data.ok) throw new Error(data.message || 'erro');
+      if (data.message) { try { sessionStorage.setItem('acTurmaMsg', data.message); } catch (e) {} }
+      window.location.reload();
+    } catch (err) {
+      alvo.disabled = false;
+      const msg = err.message && err.message !== 'erro' ? err.message : 'Não foi possível concluir a operação.';
+      if (botaoEnvio && modalTurma) modalTurma.querySelector('[data-erro]').textContent = msg;
+      else window.alert(msg);
+    }
+  }
   document.querySelectorAll('.ac-turma-acao').forEach(function (btn) {
     btn.addEventListener('click', async function () {
       if (btn.dataset.windowLock === 'true') { window.location.reload(); return; }
+      if (btn.dataset.requerAutorizacao === 'true') { pedirAutorizacao(btn); return; }
+      if (btn.dataset.etapa) { enviarTurma(btn, ''); return; }
       if (btn.dataset.confirmar && !window.confirm(btn.dataset.confirmar)) return;
       const params = new URLSearchParams();
       if (btn.dataset.etapa) params.set('etapa', btn.dataset.etapa);
@@ -1444,8 +1554,8 @@
 <script>
 (function () {
   'use strict';
-  // Visão geral das matrizes: busca, filtros (eixo/turno/matriz/situação), modos de
-  // visualização e eixos recolhíveis. Tudo no navegador, sobre os cartões já renderizados.
+  // Visão geral das matrizes: busca, filtros (eixo/turno/matriz/situação) e modos de
+  // visualização. Tudo no navegador, sobre os cartões já renderizados.
   const raiz = document.getElementById('ahRoot');
   if (!raiz) return;
   const CHAVE = 'ahEstado';
@@ -1455,9 +1565,8 @@
   const eixos = Array.prototype.slice.call(raiz.querySelectorAll('.ah-eixo'));
   const norm = function (s) { return (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); };
   cards.forEach(function (c) { c.dataset.busca = norm(c.dataset.busca); });
-  let estado = { modo: 'cards', recolhidos: [] };
+  let estado = { modo: 'cards' };
   try { estado = Object.assign(estado, JSON.parse(sessionStorage.getItem(CHAVE) || '{}')); } catch (e) {}
-  if (!Array.isArray(estado.recolhidos)) estado.recolhidos = [];
   ['q', 'eixo', 'turno', 'matriz', 'sit'].forEach(function (k) {
     if (estado[k] !== undefined && campos[k]) {
       campos[k].value = estado[k];
@@ -1466,7 +1575,7 @@
   });
 
   function guardar() {
-    const e = { modo: estado.modo, recolhidos: estado.recolhidos };
+    const e = { modo: estado.modo };
     Object.keys(campos).forEach(function (k) { e[k] = campos[k].value; });
     try { sessionStorage.setItem(CHAVE, JSON.stringify(e)); } catch (x) {}
   }
@@ -1490,8 +1599,6 @@
     eixos.forEach(function (s) {
       const n = s.querySelectorAll('.ah-card:not(.ah-oculto)').length;
       s.classList.toggle('ah-oculto', n === 0);
-      const alvo = s.querySelector('.ah-n-vis');
-      if (alvo) alvo.textContent = n;
     });
     el('ahContagem').textContent = visiveis + ' de ' + cards.length + ' matriz' + (cards.length === 1 ? '' : 'es');
     el('ahVazio').style.display = visiveis === 0 ? 'block' : 'none';
@@ -1508,36 +1615,6 @@
     aplicar();
   }
 
-  function recolher(secao, recolhido) {
-    const cab = secao.querySelector('.ah-eixo-cab');
-    const corpo = secao.querySelector('.ah-eixo-corpo');
-    cab.setAttribute('aria-expanded', recolhido ? 'false' : 'true');
-    corpo.classList.toggle('ah-oculto', recolhido);
-    const cod = secao.dataset.eixo;
-    estado.recolhidos = estado.recolhidos.filter(function (x) { return x !== cod; });
-    if (recolhido) estado.recolhidos.push(cod);
-  }
-
-  function rotuloBotao() {
-    const todosRecolhidos = eixos.every(function (s) { return s.querySelector('.ah-eixo-cab').getAttribute('aria-expanded') === 'false'; });
-    el('ahExpandir').querySelector('span').textContent = todosRecolhidos ? 'Expandir eixos' : 'Recolher eixos';
-    return todosRecolhidos;
-  }
-
-  eixos.forEach(function (s) {
-    recolher(s, estado.recolhidos.indexOf(s.dataset.eixo) !== -1);
-    s.querySelector('.ah-eixo-cab').addEventListener('click', function () {
-      recolher(s, this.getAttribute('aria-expanded') === 'true');
-      rotuloBotao();
-      guardar();
-    });
-  });
-  el('ahExpandir').addEventListener('click', function () {
-    const recolherTodos = !rotuloBotao();
-    eixos.forEach(function (s) { recolher(s, recolherTodos); });
-    rotuloBotao();
-    guardar();
-  });
   raiz.querySelectorAll('.ah-modos button').forEach(function (b) {
     b.addEventListener('click', function () { definirModo(b.dataset.modo); });
   });
@@ -1548,7 +1625,6 @@
     Object.keys(campos).forEach(function (k) { campos[k].value = ''; });
     aplicar();
   });
-  rotuloBotao();
   definirModo(['cards', 'lista', 'periodos', 'pendencias'].indexOf(estado.modo) !== -1 ? estado.modo : 'cards');
 })();
 </script>

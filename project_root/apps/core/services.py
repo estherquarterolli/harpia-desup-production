@@ -344,18 +344,42 @@ def decidir_solicitacao_professor_externo(*, request, solicitacao_id, decisao, m
     ):
         solicitacao.professor.unidades.add(solicitacao.unidade_solicitante)
 
+    # Abertura de turma aprovada: a turma é criada já na unidade solicitante.
+    turma_criada = None
+    if (
+        decisao == SolicitacaoProfessorExterno.StatusChoices.APROVADA
+        and solicitacao.tipo == SolicitacaoProfessorExterno.TipoChoices.TURMA
+    ):
+        from apps.allocations.services import AlocacaoError, aprovar_abertura_turma
+
+        try:
+            turma_criada = aprovar_abertura_turma(solicitacao, request.user)
+        except AlocacaoError as erro:
+            raise ValidationError(f"Não foi possível abrir a turma: {erro.message}") from erro
+
     estado = solicitacao.get_status_display().lower()
-    mensagem = (
-        f"A solicitação ({solicitacao.get_tipo_display().lower()}) do professor {solicitacao.nome_professor} para a unidade "
-        f"{solicitacao.unidade_solicitante.sigla} foi {estado} pela DESUP."
-    )
+    if solicitacao.tipo == SolicitacaoProfessorExterno.TipoChoices.TURMA:
+        mensagem = (
+            f"O pedido de nova turma de {solicitacao.descricao_turma} para a unidade "
+            f"{solicitacao.unidade_solicitante.sigla} foi {estado} pela DESUP."
+        )
+        if turma_criada is not None:
+            mensagem += f" Turma criada: {turma_criada.identificador}."
+    else:
+        mensagem = (
+            f"A solicitação ({solicitacao.get_tipo_display().lower()}) do professor {solicitacao.nome_professor} para a unidade "
+            f"{solicitacao.unidade_solicitante.sigla} foi {estado} pela DESUP."
+        )
     if motivo.strip():
         mensagem = f"{mensagem} Motivo: {motivo.strip()}"
+    url_acao = reverse("dashboard_unidade")
+    if solicitacao.tipo == SolicitacaoProfessorExterno.TipoChoices.TURMA and solicitacao.matriz_id:
+        url_acao = f"{reverse('alloc_curricular')}?matriz_id={solicitacao.matriz_id}"
     Notificacao.objects.create(
         unidade_destino=solicitacao.unidade_solicitante,
         titulo=f"Solicitação {solicitacao.get_status_display().lower()}",
         mensagem=mensagem,
-        url_acao=reverse("dashboard_unidade"),
+        url_acao=url_acao,
     )
     _enviar_email_unidade_apos_commit(
         solicitacao.unidade_solicitante,
@@ -605,12 +629,12 @@ def remover_solicitacao_professor_externo(*, request, solicitacao_id):
     _exigir_desup(request.user)
     solicitacao = (
         SolicitacaoProfessorExterno.objects.select_for_update(of=("self",))
-        .select_related("unidade_solicitante", "unidade_origem", "professor")
+        .select_related("unidade_solicitante", "unidade_origem", "professor", "matriz")
         .get(pk=solicitacao_id)
     )
     era_pendente = solicitacao.status == SolicitacaoProfessorExterno.StatusChoices.PENDENTE
     unidade = solicitacao.unidade_solicitante
-    nome = solicitacao.nome_professor
+    nome = solicitacao.titulo_exibicao
     detalhes = (
         f"Solicitação {solicitacao.pk} removida; tipo {solicitacao.tipo}; "
         f"situação {solicitacao.status}; unidade {unidade.pk}; professor {nome}; "
@@ -620,8 +644,9 @@ def remover_solicitacao_professor_externo(*, request, solicitacao_id):
     solicitacao.delete()
 
     if era_pendente:
+        alvo = nome if solicitacao.eh_turma else f"do professor {nome}"
         mensagem = (
-            f"A solicitação ({tipo_display}) do professor {nome} para a unidade "
+            f"A solicitação ({tipo_display}) {alvo} para a unidade "
             f"{unidade.sigla} foi removida pela DESUP."
         )
         Notificacao.objects.create(

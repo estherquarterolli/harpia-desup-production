@@ -61,6 +61,34 @@ def _identidade(corpo):
     return str(corpo.get('periodo') or ''), turma_id, str(corpo.get('rotulo') or '').strip()
 
 
+class ListaMatrizesView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
+    """Entrada do submenu Alocação → Planejamento de horário: as matrizes da
+    unidade em versão "grade de horários" (andamento das grades semanais)."""
+    template_name = 'horarios/lista.html'
+    allowed_profiles = PERFIS
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        user = self.request.user
+        unidades = Unidade.objects.filter(status=True).order_by('nome')
+        if user.perfil == 'COORDENADOR_UNIDADE' and not user.is_superuser:
+            unidade = unidades.filter(pk=user.unidade_id).first() if user.unidade_id else None
+        else:
+            unidade_id = self.request.GET.get('unidade_id', '')
+            unidade = unidades.filter(pk=int(unidade_id)).first() if unidade_id.isdigit() else None
+        grupos = services.resumo_matrizes(unidade) if unidade is not None else []
+        cards = [c for g in grupos for c in g['cards']]
+        context.update({
+            'unidades': unidades,
+            'unidade': unidade,
+            'grupos': grupos,
+            'total_matrizes': len(cards),
+            'semestre': services.semestre_atual(),
+            'eh_desup': user.is_superuser or user.perfil == 'DESUP',
+        })
+        return context
+
+
 class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
     """Tela única do Planejamento de Horários (todos os modos usam o mesmo conjunto de dados)."""
     template_name = 'horarios/planejamento.html'
@@ -87,12 +115,26 @@ class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
             'xlsx_plano': reverse('horarios:xlsx_plano', args=[0]).replace('/0/', '/__ID__/'),
             'imprimir_plano': reverse('horarios:imprimir_plano', args=[0]).replace('/0/', '/__ID__/'),
             'alocacao': reverse('alloc_curricular') + f'?unidade_id={unidade.pk}&matriz_id={matriz.pk}',
+            'lista': reverse('horarios:lista') + f'?unidade_id={unidade.pk}',
         }
+        # Voltar "para a aba anterior": a alocação (lista ou matriz) quando veio de
+        # lá; senão, a lista do Planejamento de horário.
+        origem = request.GET.get('de', '')
+        if origem == 'alocacao_matriz':
+            voltar = {'url': urls['alocacao'], 'rotulo': 'Voltar à alocação desta matriz'}
+        elif origem == 'alocacao':
+            voltar = {
+                'url': reverse('alloc_curricular') + f'?unidade_id={unidade.pk}',
+                'rotulo': 'Voltar à Alocação Curricular',
+            }
+        else:
+            voltar = {'url': urls['lista'], 'rotulo': 'Voltar ao Planejamento de horário'}
         context.update({
             'matriz': matriz,
             'unidade': unidade,
             'dados': dados,
             'urls': urls,
+            'voltar': voltar,
             'pode_editar': can_user_edit_within_window(request.user, unidade),
             'modo_inicial': request.GET.get('modo', 'geral'),
             'plano_inicial': request.GET.get('plano', ''),

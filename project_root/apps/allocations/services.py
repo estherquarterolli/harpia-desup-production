@@ -598,3 +598,111 @@ def turmas_cap_da_matriz(matriz, unidade):
         )
         .order_by('etapa', 'identificador')
     )
+
+
+# ---------------------------------------------------------------- abertura de turma
+# A primeira turma de cada etapa do CAP é aberta pela unidade. A partir da
+# segunda, a unidade pede autorização à DESUP pelo canal de Solicitações; ao
+# aprovar, a própria DESUP cria a turma (`aprovar_abertura_turma`).
+
+
+def turmas_por_etapa(matriz, unidade, semestre=None):
+    """{etapa: quantidade de turmas} da matriz na unidade, no semestre."""
+    from django.db.models import Count
+    from apps.courses.models import ClassGroup
+
+    return dict(
+        ClassGroup.objects.filter(
+            matriz_curricular=matriz, unidade=unidade, ano_semestre=semestre or semestre_atual(),
+        ).values_list('etapa').annotate(n=Count('pk')).values_list('etapa', 'n')
+    )
+
+
+def pedidos_turma_pendentes(matriz, unidade, semestre=None):
+    """Etapas com pedido de abertura de turma aguardando a DESUP."""
+    from apps.core.models import SolicitacaoProfessorExterno as Solicitacao
+
+    return set(
+        Solicitacao.objects.filter(
+            tipo=Solicitacao.TipoChoices.TURMA,
+            status=Solicitacao.StatusChoices.PENDENTE,
+            matriz=matriz,
+            unidade_solicitante=unidade,
+            semestre=semestre or semestre_atual(),
+        ).values_list('etapa', flat=True)
+    )
+
+
+def abertura_exige_autorizacao(matriz, unidade, etapa, usuario):
+    """True quando a turma pedida seria a 2ª (ou mais) da etapa e quem pede é a unidade."""
+    if usuario is not None and (usuario.is_superuser or getattr(usuario, 'perfil', '') == 'DESUP'):
+        return False
+    return turmas_por_etapa(matriz, unidade).get(etapa, 0) >= 1
+
+
+def etapas_para_abertura(matriz, unidade, usuario):
+    """Botões "Adicionar turma": estado de cada etapa para a tela de alocação."""
+    contagem = turmas_por_etapa(matriz, unidade)
+    pendentes = pedidos_turma_pendentes(matriz, unidade)
+    desup = usuario is not None and (usuario.is_superuser or getattr(usuario, 'perfil', '') == 'DESUP')
+    itens = []
+    for etapa in etapas_da_matriz(matriz):
+        qtd = contagem.get(etapa, 0)
+        itens.append({
+            'etapa': etapa,
+            'turmas': qtd,
+            'pendente': etapa in pendentes,
+            'requer_autorizacao': not desup and qtd >= 1,
+        })
+    return itens
+
+
+@transaction.atomic
+def solicitar_abertura_turma(matriz, unidade, etapa, justificativa, usuario):
+    """Registra o pedido de turma adicional no canal de Solicitações da DESUP."""
+    from django.urls import reverse
+    from apps.core.models import Notificacao, SolicitacaoProfessorExterno as Solicitacao
+
+    justificativa = (justificativa or '').strip()
+    if not justificativa:
+        raise AlocacaoError('Explique à DESUP por que a nova turma é necessária.', status=400)
+    if unidade is None or not matriz.unidades.filter(pk=unidade.pk).exists():
+        raise AlocacaoError('A unidade não oferece esta matriz.', status=400)
+    if etapa not in etapas_da_matriz(matriz):
+        raise AlocacaoError('Etapa inexistente nesta matriz.', status=400)
+    semestre = semestre_atual()
+    if etapa in pedidos_turma_pendentes(matriz, unidade, semestre):
+        raise AlocacaoError(
+            f'Já existe um pedido de nova turma de {etapa} aguardando a DESUP.', status=400
+        )
+    existentes = turmas_por_etapa(matriz, unidade, semestre).get(etapa, 0)
+    solicitacao = Solicitacao.objects.create(
+        tipo=Solicitacao.TipoChoices.TURMA,
+        unidade_solicitante=unidade,
+        matriz=matriz,
+        etapa=etapa,
+        semestre=semestre,
+        justificativa=justificativa,
+        solicitado_por=usuario,
+    )
+    Notificacao.objects.create(
+        destinatario=None,
+        unidade_destino=None,
+        unidade_origem=unidade,
+        titulo=f'Pedido de nova turma - {unidade.sigla}',
+        mensagem=(
+            f'{unidade.sigla} pediu autorização para abrir mais uma turma de {etapa} '
+            f'na matriz {matriz.nome} (já tem {existentes} turma(s) nesta etapa).\n\n'
+            f'Justificativa: {justificativa}'
+        ),
+        url_acao=reverse('core:solicitacao_professor_list') + '?tipo=TURMA',
+    )
+    return solicitacao
+
+
+def aprovar_abertura_turma(solicitacao, usuario):
+    """Cria a turma autorizada pela DESUP (chamado dentro da decisão da solicitação)."""
+    turma, _msg = criar_turma_cap(
+        solicitacao.matriz, solicitacao.unidade_solicitante, solicitacao.etapa, usuario=usuario
+    )
+    return turma

@@ -1,0 +1,165 @@
+{% extends 'base.html' %}
+
+{% block title %}Planejamento de horário — Harpia-DESUP{% endblock %}
+{% block header_title %}Planejamento de horário{% endblock %}
+
+{% block extra_head %}
+<style>
+  .pl { --az:#025c9f; --az-esc:#153e70; --bd:#e2e8f0; --mut:#64748b; color:#1e293b; }
+  .pl-topo { display:flex; flex-wrap:wrap; align-items:flex-end; gap:.75rem 1rem; background:#fff; border:1px solid var(--bd);
+             border-radius:1rem; padding:.9rem 1rem; box-shadow:0 1px 2px rgba(15,23,42,.05); margin-bottom:1rem; }
+  .pl-topo h2 { margin:0; font-size:1.15rem; font-weight:900; color:var(--az); }
+  .pl-topo p { margin:.15rem 0 0; font-size:.8rem; color:var(--mut); }
+  .pl-filtros { display:flex; flex-wrap:wrap; gap:.5rem; margin-left:auto; align-items:center; }
+  .pl-sel, .pl-busca input { border:1px solid #cbd5e1; border-radius:999px; background:#fff; padding:.5rem .9rem; font-size:.82rem;
+                             font-weight:600; color:#334155; outline:none; }
+  .pl-busca { position:relative; }
+  .pl-busca i { position:absolute; left:.75rem; top:50%; transform:translateY(-50%); color:#94a3b8; }
+  .pl-busca input { padding-left:2.1rem; width:min(260px,70vw); }
+  .pl-sel:focus, .pl-busca input:focus { border-color:var(--az); box-shadow:0 0 0 3px rgba(2,92,159,.12); }
+  .pl-eixos { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:1rem; align-items:start; }
+  .pl-eixo { min-width:0; background:#fff; border:1px solid var(--bd); border-radius:1rem; overflow:hidden; box-shadow:0 1px 2px rgba(15,23,42,.05); }
+  .pl-eixo > h3 { margin:0; display:flex; align-items:center; gap:.5rem; box-sizing:border-box; height:3.9rem; padding:.6rem 1rem;
+                  background:var(--az); color:#fff; font-size:1rem; font-weight:900; line-height:1.2; }
+  .pl-eixo > h3 span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .pl-eixo-corpo { padding:.9rem; display:grid; grid-template-columns:minmax(0,1fr); gap:.7rem; }
+  .pl-card { min-width:0; box-sizing:border-box; height:17.25rem; border:1px solid var(--bd); border-radius:.9rem; padding:.9rem 1rem; display:flex; flex-direction:column; gap:.75rem; background:#fff; }
+  .pl-card:hover { border-color:#93c5fd; box-shadow:0 2px 8px rgba(2,92,159,.08); }
+  .pl-card.concluida { border-left:4px solid #10b981; } .pl-card.andamento { border-left:4px solid #025c9f; }
+  .pl-card-topo { display:flex; gap:.5rem; align-items:flex-start; justify-content:space-between; }
+  .pl-nome { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:2.5em;
+             font-size:1rem; font-weight:900; line-height:1.25; color:var(--az); text-decoration:none; }
+  .pl-nome:hover { color:var(--az-esc); text-decoration:underline; }
+  .pl-mod { margin:.2rem 0 0; font-size:.74rem; color:var(--mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pl-sit { flex-shrink:0; border-radius:999px; padding:.12rem .55rem; font-size:.66rem; font-weight:800; white-space:nowrap; }
+  .pl-sit.concluida { background:#d1fae5; color:#047857; } .pl-sit.andamento { background:#dbeafe; color:#1e40af; }
+  .pl-sit.nao_iniciada { background:#f1f5f9; color:#475569; }
+  .pl-tags { display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; font-size:.7rem; }
+  .pl-turno { border-radius:.4rem; padding:.05rem .45rem; font-size:.64rem; font-weight:900; text-transform:uppercase; letter-spacing:.04em;
+              border:1px solid #e2e8f0; background:#f1f5f9; color:#475569; }
+  .pl-turno.M { background:#fffbeb; color:#b45309; border-color:#fde68a; }
+  .pl-turno.T { background:#f0f9ff; color:#0369a1; border-color:#bae6fd; }
+  .pl-turno.N { background:#eef2ff; color:#4338ca; border-color:#c7d2fe; }
+  .pl-sigla { font-weight:700; color:#475569; }
+  .pl-grades { display:grid; grid-template-columns:repeat(3,1fr); gap:.35rem; }
+  .pl-grades span { min-width:0; display:flex; flex-direction:column; align-items:flex-start; border:1px solid #f1f5f9; background:#f8fafc; border-radius:.6rem; padding:.3rem .55rem; }
+  .pl-grades b { font-size:.95rem; font-weight:900; line-height:1.1; }
+  .pl-grades small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; font-size:.6rem; font-weight:800; text-transform:uppercase; letter-spacing:.05em; color:#94a3b8; }
+  .pl-prog-topo { display:flex; justify-content:space-between; font-size:.72rem; font-weight:700; color:var(--mut); margin-bottom:.3rem; }
+  .pl-prog-topo b { color:#1e293b; }
+  .pl-barra { height:8px; border-radius:999px; background:#f1f5f9; overflow:hidden; }
+  .pl-barra i { display:block; height:100%; border-radius:999px; background:var(--az); }
+  .pl-card.concluida .pl-barra i { background:#10b981; }
+  .pl-acoes { display:flex; gap:.5rem; margin-top:auto; }
+  .pl-a { flex:1 1 0; display:inline-flex; align-items:center; justify-content:center; gap:.35rem; border-radius:.7rem; padding:.5rem .7rem;
+          font-size:.78rem; font-weight:800; text-decoration:none; border:1px solid transparent; }
+  .pl-a.pri { background:var(--az); color:#fff; } .pl-a.pri:hover { background:var(--az-esc); }
+  .pl-a.sec { background:#fff; color:var(--az); border-color:#bfdbfe; flex:0 0 auto; } .pl-a.sec:hover { background:#eff6ff; }
+  .pl-vazio { background:#fff; border:1px dashed #cbd5e1; border-radius:1rem; padding:3rem 1rem; text-align:center; color:#94a3b8; }
+  .pl-vazio b { display:block; color:#475569; margin-bottom:.25rem; }
+  .pl-oculto { display:none !important; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="pl">
+  <div class="pl-topo">
+    <div>
+      <h2>Grades de horário{% if unidade %} · {{ unidade.sigla }}{% endif %}</h2>
+      <p>Escolha a matriz para montar a grade semanal de cada turma. Período letivo {{ semestre }}.</p>
+    </div>
+    <div class="pl-filtros">
+      {% if eh_desup %}
+      <form method="get">
+        <label for="plUnidade" class="sr-only">Unidade</label>
+        <select id="plUnidade" name="unidade_id" class="pl-sel" onchange="this.form.submit()">
+          <option value="">Escolha a unidade</option>
+          {% for u in unidades %}
+          <option value="{{ u.id }}" {% if unidade and unidade.id == u.id %}selected{% endif %}>{{ u.nome }} ({{ u.sigla }})</option>
+          {% endfor %}
+        </select>
+      </form>
+      {% endif %}
+      {% if total_matrizes %}
+      <div class="pl-busca">
+        <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+        <label for="plBusca" class="sr-only">Buscar matriz</label>
+        <input id="plBusca" type="search" placeholder="Buscar matriz ou curso…" autocomplete="off">
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not unidade %}
+  <div class="pl-vazio">
+    <i class="ph ph-buildings" style="font-size:2.6rem" aria-hidden="true"></i>
+    <b>{% if eh_desup %}Escolha uma unidade{% else %}Seu usuário não está vinculado a uma unidade{% endif %}</b>
+    {% if eh_desup %}As matrizes da unidade aparecem aqui com o andamento das grades de horário.{% endif %}
+  </div>
+  {% elif not grupos %}
+  <div class="pl-vazio">
+    <i class="ph ph-file-text" style="font-size:2.6rem" aria-hidden="true"></i>
+    <b>Nenhuma matriz vigente nesta unidade</b>
+    Cadastre ou ative uma matriz curricular para planejar os horários.
+  </div>
+  {% else %}
+  <div class="pl-eixos" id="plEixos">
+    {% for g in grupos %}
+    <section class="pl-eixo" aria-label="{{ g.nome }}">
+      <h3 title="{{ g.nome }}"><i class="ph {% if g.codigo == 'SUPERIOR' %}ph-graduation-cap{% else %}ph-student{% endif %}" aria-hidden="true"></i><span>{{ g.nome }}</span></h3>
+      <div class="pl-eixo-corpo">
+        {% for c in g.cards %}
+        <article class="pl-card {{ c.situacao }}" data-busca="{{ c.nome }} {{ c.matriz.curso.sigla }} {{ c.matriz.curso.nome }} {{ c.modalidade_nome }}">
+          <div class="pl-card-topo">
+            <div style="min-width:0">
+              <a class="pl-nome" href="{% url 'horarios:planejamento' c.matriz.id %}?unidade_id={{ unidade.id }}">{{ c.nome }}</a>
+              <p class="pl-mod" title="{{ c.modalidade_nome }}">{{ c.modalidade_nome }}</p>
+            </div>
+            <span class="pl-sit {{ c.situacao }}">{% if c.situacao == 'concluida' %}Concluída{% elif c.situacao == 'andamento' %}Em andamento{% else %}Não iniciada{% endif %}</span>
+          </div>
+          <div class="pl-tags">
+            <span class="pl-turno {{ c.turno }}"><i class="ph ph-clock" aria-hidden="true"></i> {{ c.turno_nome }}</span>
+            {% if c.matriz.curso %}<span class="pl-sigla">{{ c.matriz.curso.sigla }}</span>{% endif %}
+          </div>
+          <div class="pl-grades" aria-label="Grades da matriz">
+            <span><b>{{ c.grades }}</b><small>Grade{{ c.grades|pluralize }}</small></span>
+            <span><b>{{ c.finalizadas }}</b><small>Finalizada{{ c.finalizadas|pluralize }}</small></span>
+            <span><b>{{ c.rascunhos }}</b><small>Rascunho{{ c.rascunhos|pluralize }}</small></span>
+          </div>
+          <div>
+            <div class="pl-prog-topo"><span>Tempos na grade</span><b>{{ c.distribuidos }}/{{ c.previstos }} · {{ c.percentual }}%</b></div>
+            <div class="pl-barra" role="progressbar" aria-label="Tempos distribuídos na grade" aria-valuenow="{{ c.percentual }}" aria-valuemin="0" aria-valuemax="100"><i style="width:{{ c.percentual }}%"></i></div>
+          </div>
+          <div class="pl-acoes">
+            <a class="pl-a pri" href="{% url 'horarios:planejamento' c.matriz.id %}?unidade_id={{ unidade.id }}"><i class="ph ph-calendar-dots" aria-hidden="true"></i>Abrir grade de horário</a>
+            <a class="pl-a sec" href="{% url 'alloc_curricular' %}?unidade_id={{ unidade.id }}&matriz_id={{ c.matriz.id }}" title="Ir para a alocação curricular desta matriz"><i class="ph ph-calendar-check" aria-hidden="true"></i>Alocação</a>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+  <div class="pl-vazio pl-oculto" id="plSemResultado"><b>Nenhuma matriz corresponde à busca.</b></div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  'use strict';
+  var campo = document.getElementById('plBusca');
+  if (!campo) return;
+  var norm = function (s) { return (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); };
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.pl-card'));
+  cards.forEach(function (c) { c.dataset.busca = norm(c.dataset.busca); });
+  campo.addEventListener('input', function () {
+    var q = norm(campo.value.trim()), visiveis = 0;
+    cards.forEach(function (c) { var ok = !q || c.dataset.busca.indexOf(q) >= 0; c.classList.toggle('pl-oculto', !ok); if (ok) visiveis++; });
+    document.querySelectorAll('.pl-eixo').forEach(function (s) { s.classList.toggle('pl-oculto', !s.querySelector('.pl-card:not(.pl-oculto)')); });
+    document.getElementById('plSemResultado').classList.toggle('pl-oculto', visiveis > 0);
+  });
+})();
+</script>
+{% endblock %}

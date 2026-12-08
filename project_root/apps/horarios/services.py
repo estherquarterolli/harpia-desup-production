@@ -489,3 +489,102 @@ def dataset_exportacao(plano):
             (ha.componente_matriz.nome_disciplina, ha.docente.nome if ha.docente_id else '', ha.sala)
         )
     return carga, tempos, celulas
+
+
+# ----------------------------------------------- lista "Planejamento de horário"
+def resumo_matrizes(unidade, semestre=None):
+    """Cartões da tela inicial do Planejamento de horário, agrupados por eixo.
+
+    Por matriz: quantas grades ela comporta (período × turma do CAP, ou uma por
+    período), quantas já foram salvas/finalizadas e quantos tempos semanais foram
+    distribuídos na grade. Poucas consultas, sem montar as grades inteiras.
+    """
+    from apps.allocations.views import GRUPOS_ENSINO
+    from apps.courses.models import ClassGroup, CurriculumMatrix, MatrixComponent
+
+    semestre = semestre or semestre_atual()
+    matrizes = list(
+        CurriculumMatrix.objects.filter(unidades=unidade, is_vigente=True)
+        .select_related('curso').order_by('curso__nome', 'turno', 'nome').distinct()
+    )
+    if not matrizes:
+        return []
+    ids = [m.pk for m in matrizes]
+
+    previsto_comp = {}                       # comp_id -> tempos/semana
+    previsto_periodo = defaultdict(int)      # (matriz, periodo) -> tempos/semana
+    periodos = defaultdict(set)
+    for c in (
+        MatrixComponent.objects.filter(matriz_id__in=ids)
+        .exclude(status=MatrixComponent.StatusChoices.NAO_OFERECIDA)
+        .select_related('matriz', 'matriz__curso')
+    ):
+        if not c.periodo:
+            continue
+        previsto_comp[c.pk] = tempos_previstos(c)
+        previsto_periodo[(c.matriz_id, c.periodo)] += previsto_comp[c.pk]
+        periodos[c.matriz_id].add(c.periodo)
+
+    turmas = defaultdict(int)                # (matriz, etapa) -> nº de turmas do CAP
+    for matriz_id, etapa in ClassGroup.objects.filter(
+        matriz_curricular_id__in=ids, unidade=unidade, ano_semestre=semestre,
+    ).values_list('matriz_curricular_id', 'etapa'):
+        turmas[(matriz_id, etapa)] += 1
+
+    planos = list(
+        PlanejamentoHorario.objects.filter(unidade=unidade, ano_semestre=semestre, matriz_id__in=ids)
+        .values_list('pk', 'matriz_id', 'status')
+    )
+    por_plano_comp = defaultdict(int)        # (plano, comp) -> tempos distintos na grade
+    for plano_id, comp_id, _dia, _tempo in HorarioAula.objects.filter(
+        planejamento_id__in=[p[0] for p in planos]
+    ).values_list('planejamento_id', 'componente_matriz_id', 'dia', 'tempo_id').distinct():
+        por_plano_comp[(plano_id, comp_id)] += 1
+    distribuidos = defaultdict(int)
+    for (plano_id, comp_id), n in por_plano_comp.items():
+        distribuidos[plano_id] += min(n, previsto_comp.get(comp_id, n))
+    status_planos = defaultdict(lambda: {'FINALIZADO': 0, 'RASCUNHO': 0, 'dist': 0})
+    for plano_id, matriz_id, status in planos:
+        st = status_planos[matriz_id]
+        st[status] = st.get(status, 0) + 1
+        st['dist'] += distribuidos.get(plano_id, 0)
+
+    nomes_grupo = dict(GRUPOS_ENSINO)
+    ordem_grupo = [codigo for codigo, _ in GRUPOS_ENSINO]
+    por_grupo = defaultdict(list)
+    for m in matrizes:
+        grades = previstos = 0
+        for periodo in periodos.get(m.pk, ()):
+            n = turmas.get((m.pk, periodo), 0) or 1
+            grades += n
+            previstos += previsto_periodo[(m.pk, periodo)] * n
+        st = status_planos.get(m.pk, {'FINALIZADO': 0, 'RASCUNHO': 0, 'dist': 0})
+        finalizadas, rascunhos = st['FINALIZADO'], st['RASCUNHO']
+        dist = min(st['dist'], previstos) if previstos else st['dist']
+        percentual = round(100 * dist / previstos) if previstos else 0
+        if grades and finalizadas >= grades:
+            situacao = 'concluida'
+        elif finalizadas or rascunhos or dist:
+            situacao = 'andamento'
+        else:
+            situacao = 'nao_iniciada'
+        eixo, _nome = eixo_da_matriz(m)
+        por_grupo[eixo].append({
+            'matriz': m,
+            'nome': m.nome or (f'Matriz - {m.curso.sigla}' if m.curso_id else 'Matriz'),
+            'modalidade_nome': m.regras_modalidade.nome,
+            'turno': m.turno or TURNO_PADRAO,
+            'turno_nome': NOME_TURNO.get(m.turno or TURNO_PADRAO, ''),
+            'grades': grades,
+            'finalizadas': finalizadas,
+            'rascunhos': rascunhos,
+            'nao_iniciadas': max(grades - finalizadas - rascunhos, 0),
+            'previstos': previstos,
+            'distribuidos': dist,
+            'percentual': min(percentual, 100),
+            'situacao': situacao,
+        })
+    codigos = [c for c in ordem_grupo if c in por_grupo] + sorted(set(por_grupo) - set(ordem_grupo))
+    return [
+        {'codigo': c, 'nome': nomes_grupo.get(c, c), 'cards': por_grupo[c]} for c in codigos
+    ]

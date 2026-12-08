@@ -28,7 +28,9 @@ class BaseCap(TestCase):
             curso=self.curso, nome='MC-AI', turno='M', is_vigente=True, is_rascunho=False,
         )
         self.matriz.unidades.add(self.unidade)
-        self.contrato = ContractType.objects.create(nome='Efetivo 40h', max_class_hours=20, max_total_hours=40)
+        self.contrato = ContractType.objects.create(
+            nome='Efetivo 40h', max_class_hours=20, max_total_hours=40, max_classes=0,
+        )
 
     def componente(self, nome, ch, periodo='1º Ano', na_regencia=True, area=''):
         cc = CurricularComponent.objects.create(nome=nome, carga_horaria_padrao=ch)

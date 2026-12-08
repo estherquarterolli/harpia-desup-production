@@ -5,6 +5,7 @@ from . import views
 app_name = 'horarios'
 
 urlpatterns = [
+    path('', views.ListaMatrizesView.as_view(), name='lista'),
     path('matriz/<int:pk>/', views.PlanejamentoView.as_view(), name='planejamento'),
     path('matriz/<int:pk>/validar/', views.ValidarGradeView.as_view(), name='validar'),
     path('matriz/<int:pk>/destinos/', views.DestinosView.as_view(), name='destinos'),

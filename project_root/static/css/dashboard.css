@@ -140,6 +140,18 @@ h1, h2, h3, h4, h5, h6, .font-black {
     border-radius: 0 4px 4px 0;
     background: #ffc400;
 }
+/* Submenu (ex.: Alocação → Alocação Curricular / Planejamento de horário) */
+.sb-group-btn { width: 100%; border: 0; background: transparent; font: inherit; font-size: 0.875rem; font-weight: 600; text-align: left; cursor: pointer; }
+.sb-group-btn:focus-visible { outline: 2px solid #ffc400; outline-offset: -2px; }
+.sb-caret { margin-left: auto; font-size: 0.9rem !important; opacity: 0.7; transition: transform 0.15s; }
+.sb-group.is-open .sb-caret { transform: rotate(180deg); }
+.sb-sub[hidden] { display: none; }
+.sb-link.is-parent { background: rgba(255, 255, 255, 0.06); }
+.sb-sub { position: relative; margin: 0.15rem 0 0.25rem 1.45rem; padding-left: 0.85rem; border-left: 1px solid rgba(255, 255, 255, 0.18); }
+.sb-sublink { padding: 0.45rem 0.7rem; font-size: 0.82rem; font-weight: 600; color: rgba(255, 255, 255, 0.82); }
+.sb-sublink:hover { color: #fff; }
+.sb-sublink.is-active { color: #fff; font-weight: 800; }
+.sb-sublink.is-active::before { left: calc(-0.85rem - 2px); top: 22%; bottom: 22%; width: 3px; }
 .sb-footer { padding: 0.75rem; border-top: 1px solid rgba(255, 255, 255, 0.10); }
 .sb-logout { color: #fca5a5; }
 .sb-logout:hover { background: rgba(127, 29, 29, 0.25); }

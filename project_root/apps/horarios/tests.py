@@ -33,7 +33,9 @@ class BaseHorarios(TestCase):
             curso=self.curso, nome='Matriz Pedagogia', turno='M', is_vigente=True, is_rascunho=False,
         )
         self.matriz.unidades.add(self.unidade)
-        self.contrato = ContractType.objects.create(nome='Efetivo 40h', max_class_hours=20, max_total_hours=40)
+        self.contrato = ContractType.objects.create(
+            nome='Efetivo 40h', max_class_hours=20, max_total_hours=40, max_classes=0,
+        )
         self.prof_a = self.professor(1)
         self.prof_b = self.professor(2)
         self.comp_a = self.componente('Didática', 60)       # 60 ÷ 20 = 3 tempos/semana
@@ -293,4 +295,68 @@ class AlocacaoIntegracaoTests(BaseHorarios):
             reverse('alloc_curricular') + f'?unidade_id={self.unidade.pk}&matriz_id={self.matriz.pk}'
         )
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'Planejamento de Horários')
+        self.assertContains(resp, 'Planejamento de horário')
+        self.assertContains(resp, 'de=alocacao_matriz')
+
+
+class ListaPlanejamentoTests(BaseHorarios):
+    """Submenu Alocação → Planejamento de horário: matrizes em versão grade de horários."""
+
+    def setUp(self):
+        super().setUp()
+        self.coord = get_user_model().objects.create_user(
+            'coord-lista@teste.local', 'senha-teste-123', perfil='COORDENADOR_UNIDADE',
+            unidade=self.unidade, dados_submetidos=True, forcar_troca_senha=False,
+        )
+
+    def test_coordenador_ve_as_matrizes_da_unidade(self):
+        self.client.force_login(self.coord)
+        resp = self.client.get(reverse('horarios:lista'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Matriz Pedagogia')
+        card = resp.context['grupos'][0]['cards'][0]
+        self.assertEqual((card['grades'], card['previstos'], card['distribuidos']), (1, 5, 0))
+        self.assertEqual(card['situacao'], 'nao_iniciada')
+
+    def test_resumo_conta_tempos_e_grades_finalizadas(self):
+        carga = services.CargaMatriz(self.matriz, self.unidade)
+        services.finalizar(carga, carga.periodos[0], None, '', self.grade_completa())
+        card = services.resumo_matrizes(self.unidade)[0]['cards'][0]
+        self.assertEqual((card['finalizadas'], card['distribuidos'], card['percentual']), (1, 5, 100))
+        self.assertEqual(card['situacao'], 'concluida')
+
+    def test_desup_escolhe_a_unidade(self):
+        desup = get_user_model().objects.create_user(
+            'desup-lista@teste.local', 'senha-teste-123', perfil='DESUP',
+            dados_submetidos=True, forcar_troca_senha=False,
+        )
+        self.client.force_login(desup)
+        resp = self.client.get(reverse('horarios:lista'))
+        self.assertContains(resp, 'Escolha uma unidade')
+        resp = self.client.get(reverse('horarios:lista'), {'unidade_id': self.unidade.pk})
+        self.assertContains(resp, 'Matriz Pedagogia')
+
+    def test_menu_lateral_tem_o_submenu_de_alocacao(self):
+        self.client.force_login(self.coord)
+        resp = self.client.get(reverse('horarios:lista'))
+        self.assertContains(resp, 'sb-group is-open')
+        self.assertContains(resp, 'aria-expanded="true"')
+        self.assertContains(resp, reverse('alloc_curricular'))
+        self.assertContains(resp, 'Planejamento de horário')
+
+    def test_planejamento_volta_para_a_tela_de_origem(self):
+        self.client.force_login(self.coord)
+        url = reverse('horarios:planejamento', args=[self.matriz.pk])
+        resp = self.client.get(url)
+        self.assertEqual(resp.context['voltar']['url'], reverse('horarios:lista') + f'?unidade_id={self.unidade.pk}')
+        resp = self.client.get(url, {'de': 'alocacao_matriz'})
+        self.assertIn(f'matriz_id={self.matriz.pk}', resp.context['voltar']['url'])
+
+    def test_planejamento_so_tem_tres_abas(self):
+        self.client.force_login(self.coord)
+        resp = self.client.get(reverse('horarios:planejamento', args=[self.matriz.pk]))
+        html = resp.content.decode()
+        for removida in ("'kanban'", "'comparar'", "'calor'", "'pendencias'"):
+            self.assertNotIn(removida, html)
+        for aba in ("'geral'", "'grade'", "'docentes'"):
+            self.assertIn(aba, html)
