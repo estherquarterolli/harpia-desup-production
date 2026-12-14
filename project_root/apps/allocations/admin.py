@@ -11,8 +11,8 @@ admin_site.register(AlocacaoCurricular, AlocacaoCurricularAdmin)
 
 
 class AlocacaoTurmaDocenteAdmin(HarpiaModelAdmin):
-    list_display = ('componente_matriz', 'turma', 'docente', 'alocacao_curricular', 'carga_horaria_contabilizada', 'compartilhado')
-    list_filter = ('compartilhado', 'alocacao_curricular__semestre', 'alocacao_curricular__unidade')
+    list_display = ('componente_matriz', 'turma', 'docente', 'turno', 'alocacao_curricular', 'carga_horaria_contabilizada', 'compartilhado')
+    list_filter = ('compartilhado', 'turno', 'alocacao_curricular__semestre', 'alocacao_curricular__unidade')
     search_fields = ('docente__rh_nome', 'docente__desup_nome', 'componente_matriz__codigo')
     autocomplete_fields = ('docente',)
 

@@ -434,7 +434,7 @@
   function render() {
     if (BLOQ) {
       renderTopo();
-      $('#hz-tabs').innerHTML = '';
+      $('#hz-tabs').hidden = true;
       corpo.innerHTML = '<div class="hz-lista hz-vazio"><i class="ph ph-lock-simple" style="font-size:34px" aria-hidden="true"></i><p><b>Conclua a alocação para montar a grade.</b></p>' +
         '<a class="hz-btn pri" href="' + esc(URLS.alocacao) + '"><i class="ph ph-calendar-check" aria-hidden="true"></i> Alocação</a></div>';
       return;
