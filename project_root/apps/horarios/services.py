@@ -605,17 +605,25 @@ def montar_dados(matriz, unidade, semestre=None):
     }
 
 
-def dataset_exportacao(plano):
-    """Grade de um planejamento salvo, no formato tradicional (tempos × dias)."""
-    carga = CargaMatriz(plano.matriz, plano.unidade, plano.ano_semestre)
-    tempos = tempos_do_turno(plano.unidade, plano.turno)
+def dados_grade_salva(plano, tempos=None, aulas=None):
+    """Preserva os tempos usados na grade mesmo após uma troca do horário da unidade."""
+    if tempos is None:
+        tempos = tempos_do_turno(plano.unidade, plano.turno)
+    if aulas is None:
+        aulas = plano.aulas.select_related('tempo', 'docente', 'componente_matriz__componente_curricular')
+    por_id = {tempo.pk: tempo for tempo in tempos}
     celulas = defaultdict(list)
-    for ha in plano.aulas.select_related('tempo', 'docente', 'componente_matriz',
-                                         'componente_matriz__componente_curricular'):
+    for ha in aulas:
+        por_id[ha.tempo_id] = ha.tempo
         celulas[(ha.dia, ha.tempo_id)].append(
             (ha.componente_matriz.nome_disciplina, ha.docente.nome if ha.docente_id else '', ha.sala)
         )
-    return carga, tempos, celulas
+    return sorted(por_id.values(), key=lambda t: (t.numero, t.inicio, t.pk)), celulas
+
+
+def dataset_exportacao(plano):
+    carga = CargaMatriz(plano.matriz, plano.unidade, plano.ano_semestre)
+    return carga, *dados_grade_salva(plano)
 
 
 # ----------------------------------------------- lista "Planejamento de horário"

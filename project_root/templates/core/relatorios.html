@@ -1,0 +1,73 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Relatórios das unidades — Harpia-DESUP{% endblock %}
+{% block header_title %}Relatórios{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/relatorios.css' %}">{% endblock %}
+{% block content %}
+<form id="relatorio" class="report" method="post" rel="noopener" action="{% url 'core:exportar_relatorio_desup' %}" data-atual="{{ atual }}">
+  {% csrf_token %}
+  <div class="report-heading">
+    <span class="report-symbol" aria-hidden="true"><i class="ph ph-chart-bar"></i></span>
+    <div><h2>Relatórios das unidades</h2><p>Escolha o período e o conteúdo para gerar um arquivo consolidado.</p></div>
+  </div>
+  {% if form.errors %}<div role="alert" class="report-error">{{ form.errors }}</div>{% endif %}
+  <ol class="report-steps" aria-label="Etapas da exportação">
+    <li aria-current="step"><span>1</span>Unidades</li><li><span>2</span>Informações</li><li><span>3</span>Exportar</li>
+  </ol>
+  <section class="report-panel" data-etapa="0" aria-labelledby="titulo-unidades">
+    <div class="report-top"><div><h3 id="titulo-unidades" tabindex="-1">Selecione as unidades</h3>
+      <p>Marque as unidades que devem aparecer no relatório.</p></div>
+      <label class="report-periodo">Semestre
+        <input type="text" name="semestre" value="{{ form.semestre.value|default:atual }}" list="semestres-recentes"
+               pattern="[1-9][0-9]{3}[.][12]" maxlength="6" required title="AAAA.1 ou AAAA.2">
+        <datalist id="semestres-recentes">{% for semestre in recentes %}<option value="{{ semestre }}"></option>{% endfor %}</datalist>
+      </label>
+    </div>
+    <div class="report-toolbar" data-js hidden>
+      <label class="report-search"><i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+        <input type="search" id="buscar-unidade" aria-label="Buscar unidade por nome ou sigla" placeholder="Buscar por nome ou sigla"></label>
+      <span id="total-unidades" class="report-count" aria-live="polite"></span>
+    </div>
+    <label class="report-select-all" data-js hidden><input type="checkbox" id="todas-unidades"><span>Selecionar todas</span></label>
+    <div class="report-units">
+      {% for unidade in unidades %}
+        <label class="report-unit"><input type="checkbox" name="unidades" value="{{ unidade.pk }}" {% if unidade.pk|stringformat:'s' in unidades_marcadas %}checked{% endif %}>
+          <span><b>{{ unidade.sigla }}</b><span>{{ unidade.nome }}</span></span>
+          {% if not unidade.status %}<small>Inativa</small>{% endif %}
+        </label>
+      {% empty %}<p class="report-empty">Nenhuma unidade cadastrada.</p>{% endfor %}
+      <p class="report-empty" id="sem-resultados" hidden>Nenhuma unidade encontrada para esta busca.</p>
+    </div>
+    <div class="report-actions" data-js hidden><button type="button" class="report-primary" data-avancar>Continuar <i class="ph ph-arrow-right" aria-hidden="true"></i></button></div>
+  </section>
+  <section class="report-panel" data-etapa="1" aria-labelledby="titulo-informacoes">
+    <div class="report-top"><div><h3 id="titulo-informacoes" tabindex="-1">Escolha as informações</h3>
+      <p>Marque um ou mais blocos para incluir no arquivo.</p></div></div>
+    <div class="report-options">
+      {% for chave, item in blocos.items %}
+        <label class="report-option"><input type="checkbox" name="blocos" value="{{ chave }}" {% if chave in blocos_marcados %}checked{% endif %}>
+          <span class="report-icon"><i class="ph {{ item.2 }}" aria-hidden="true"></i></span>
+          <span><b>{{ item.0 }}</b><small>{{ item.1 }}</small></span></label>
+      {% endfor %}
+    </div>
+    <div class="report-actions" data-js hidden><button type="button" class="report-secondary" data-voltar>Voltar</button><button type="button" class="report-primary" data-avancar>Continuar <i class="ph ph-arrow-right" aria-hidden="true"></i></button></div>
+  </section>
+  <section class="report-panel" data-etapa="2" aria-labelledby="titulo-exportar">
+    <div class="report-top"><div><h3 id="titulo-exportar" tabindex="-1">Revise e exporte</h3>
+      <p>As unidades escolhidas serão reunidas em um único arquivo.</p></div></div>
+    <div class="report-review" data-js hidden>
+      <div><div><h4>Semestre e unidades</h4><p id="resumo-unidades"></p></div><button type="button" data-editar="0" aria-label="Editar semestre e unidades">Editar</button></div>
+      <div><div><h4>Informações</h4><p id="resumo-blocos"></p></div><button type="button" data-editar="1" aria-label="Editar informações">Editar</button></div>
+    </div>
+    <fieldset><legend>Formato do arquivo</legend><div class="report-options report-formats">
+      <label class="report-option"><input type="radio" name="formato" value="xlsx" {% if form.formato.value != 'pdf' %}checked{% endif %}><span class="report-icon"><i class="ph ph-grid-four" aria-hidden="true"></i></span><span><b>Planilha Excel</b><small>.xlsx · Tabelas filtráveis</small></span></label>
+      <label class="report-option"><input type="radio" name="formato" value="pdf" {% if form.formato.value == 'pdf' %}checked{% endif %}><span class="report-icon"><i class="ph ph-file-pdf" aria-hidden="true"></i></span><span><b>Documento PDF</b><small>.pdf · Pronto para impressão</small></span></label>
+    </div></fieldset>
+    <p id="relatorio-status" role="status" aria-live="polite"></p>
+    <div class="report-actions"><button type="button" class="report-secondary" data-voltar data-js hidden>Voltar</button>
+      <button type="submit" id="baixar" class="report-primary"><i class="ph ph-download-simple" aria-hidden="true"></i><span>Baixar arquivo</span></button>
+      <button type="submit" class="report-secondary" name="acao" value="imprimir" formtarget="_blank"><i class="ph ph-printer" aria-hidden="true"></i>Imprimir relatório</button></div>
+  </section>
+</form>
+{% endblock %}
+{% block extra_js %}<script src="{% static 'js/relatorios.js' %}" defer></script>{% endblock %}

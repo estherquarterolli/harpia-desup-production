@@ -34,8 +34,8 @@ def _linha_celula(celulas, chave, indice):
     return ' / '.join(i[indice] for i in itens if i[indice])
 
 
-def preencher_aba(ws, plano):
-    carga, tempos, celulas = services.dataset_exportacao(plano)
+def preencher_aba(ws, plano, dados=None):
+    tempos, celulas = dados if dados is not None else services.dados_grade_salva(plano)
     dias = services.DIAS_VALIDOS
     # sábado só aparece se tiver aula (como a grade impressa costuma ser seg–sex)
     usados = {dia for (dia, _t) in celulas}
@@ -83,6 +83,7 @@ def preencher_aba(ws, plano):
             sala = _linha_celula(celulas, chave, 2)
             if sala:
                 componente.value = f'{componente.value} ({sala})'
+            docente.data_type = componente.data_type = 's'
         for r in (linha, linha + 1):
             for col in range(1, ult_col + 1):
                 ws.cell(row=r, column=col).border = BORDA
@@ -123,9 +124,9 @@ def gerar_xlsx(planos):
     return buffer.getvalue()
 
 
-def grade_para_impressao(plano):
+def grade_para_impressao(plano, dados=None):
     """Estrutura simples para o template de impressão."""
-    carga, tempos, celulas = services.dataset_exportacao(plano)
+    tempos, celulas = dados if dados is not None else services.dados_grade_salva(plano)
     dias = [d for d in services.DIAS_VALIDOS if d != 7 or any(k[0] == 7 for k in celulas)]
     linhas = []
     for tempo in tempos:
