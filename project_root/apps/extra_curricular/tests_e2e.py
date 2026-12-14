@@ -330,6 +330,14 @@ class CicloCompletoUnidadeDesupTests(_BaseFluxoE2E):
             },
         )
         linhas = [l for l in lista.context["pendencias_data"] if l["professor"].pk == self.prof_a.pk]
+        # Redução de CH e Licenças ficam na página Justificativas; o resto no Extracurricular.
+        lista_just = self.client.get(
+            reverse("justificativas"), {"semestre": self.semestre, "unidade_id": self.unidade_a.pk},
+        )
+        linhas_just = [l for l in lista_just.context["pendencias_data"] if l["professor"].pk == self.prof_a.pk]
+        self.assertTrue(all(l["justificativa_token"] in {"reducao", "licenca"} for l in linhas_just))
+        self.assertFalse(any(l["justificativa_token"] in {"reducao", "licenca"} for l in linhas))
+        linhas = linhas + linhas_just
         self.assertEqual(len(linhas), 3)
         self.assertEqual({l["status_token"] for l in linhas}, {"finalizado"})
         self.assertAlmostEqual(sum(float(l["ch_justificada"]) for l in linhas), 8.5)
@@ -1962,7 +1970,7 @@ class ListagemPendenciasTests(_BaseFluxoE2E):
 
         por_sei = self.client.get(self.url, {"semestre": self.semestre, "q": "987654"})
         por_justificativa = self.client.get(
-            self.url,
+            reverse("justificativas"),
             {"semestre": self.semestre, "q": "laboratorio maker"},
         )
 
@@ -1990,7 +1998,7 @@ class ListagemPendenciasTests(_BaseFluxoE2E):
         self._login(self.coord_a)
 
         visao_geral = self.client.get(self.url, {"semestre": self.semestre})
-        for titulo in ("Pendências", "Rascunhos", "Orientação de TCC", "Extensão", "Redução de CH", "Supervisão de Estágio"):
+        for titulo in ("Pendências", "Rascunhos", "Orientação de TCC", "Extensão", "Supervisão de Estágio"):
             self.assertContains(visao_geral, titulo)
         self.assertEqual(visao_geral.context["aba_ativa"], "pendencias")
         self.assertEqual(visao_geral.context["nav_rascunhos_count"], 1)
@@ -2046,7 +2054,10 @@ class ListagemPendenciasTests(_BaseFluxoE2E):
 
         self._login(self.coord_a)
         resp = self.client.get(self.url, {"semestre": self.semestre})
-        linhas = self._linhas(resp, self.prof_a)
+        # Redução de CH fica na página Justificativas; TCC e Extensão no Extracurricular.
+        resp_just = self.client.get(reverse("justificativas"), {"semestre": self.semestre})
+        self.assertEqual([l["item_tipo"] for l in self._linhas(resp_just, self.prof_a)], ["red"])
+        linhas = self._linhas(resp, self.prof_a) + self._linhas(resp_just, self.prof_a)
         self.assertEqual(len(linhas), 3)
 
         por_tipo = {l["item_tipo"]: l for l in linhas}
@@ -2067,7 +2078,8 @@ class ListagemPendenciasTests(_BaseFluxoE2E):
 
         html = resp.content.decode()
         self.assertIn('data-status="finalizado"', html)
-        self.assertIn('data-justificativa="reducao"', html)
+        self.assertNotIn('data-justificativa="reducao"', html)
+        self.assertIn('data-justificativa="reducao"', resp_just.content.decode())
 
     def test_docente_sem_pendencia_aparece_como_sem_registro(self):
         self._login(self.coord_a)
@@ -2119,3 +2131,50 @@ class ListagemPendenciasTests(_BaseFluxoE2E):
         resp = self.client.get(self.url)
         self.assertIn(self.semestre, resp.context["semestres"])
         self.assertEqual(resp.context["semestre"], self.semestre)
+
+
+class JustificativasXExtracurricularTests(_BaseFluxoE2E):
+    """Justificativas: só Redução de CH e Licenças. Extracurricular: os demais tipos."""
+
+    def setUp(self):
+        super().setUp()
+        self.url = reverse("extra_curricular:pendencia_list")
+
+    def _linhas(self, resp, professor=None):
+        linhas = resp.context["pendencias_data"]
+        if professor:
+            linhas = [l for l in linhas if l["professor"].pk == professor.pk]
+        return linhas
+
+    def _pendencia_com_reducao(self):
+        pend = PendenciaExtra.objects.create(
+            professor=self.prof_a, unidade=self.unidade_a, semestre=self.semestre,
+            status=PendenciaExtra.StatusChoices.ENVIADO,
+        )
+        ReducaoCargaHoraria.objects.create(pendencia=pend, motivo_reducao="Portaria 9", horas_reduzidas=Decimal("2"))
+        return pend
+
+    def test_reducao_so_na_pagina_justificativas(self):
+        self._pendencia_com_reducao()
+        self._login(self.coord_a)
+        just = self.client.get(reverse("justificativas"), {"semestre": self.semestre})
+        self.assertEqual([l["item_tipo"] for l in self._linhas(just, self.prof_a)], ["red"])
+        extra = self.client.get(self.url, {"semestre": self.semestre})
+        linhas = self._linhas(extra, self.prof_a)
+        # O docente continua em Pendências, numa linha sem o item de redução.
+        self.assertEqual(len(linhas), 1)
+        self.assertTrue(linhas[0]["so_justificativas"])
+        self.assertIsNone(linhas[0]["justificativa_detalhe"])
+        self.assertEqual(extra.context["nav_justificativas_count"], 1)
+
+    def test_tela_de_registro_mostra_so_os_tipos_do_modulo(self):
+        pend = self._pendencia_com_reducao()
+        self._login(self.coord_a)
+        url = reverse("extra_curricular:pendencia_detail", kwargs={"pk": pend.pk})
+        just = self.client.get(url, {"modulo": "justificativas"}).content.decode()
+        self.assertIn("salvar_reducao", just.replace("/reducao/salvar/", "salvar_reducao"))
+        self.assertNotIn("/tcc/salvar/", just)
+        extra = self.client.get(url, {"modulo": "extra"}).content.decode()
+        self.assertIn("/tcc/salvar/", extra)
+        self.assertNotIn("/reducao/salvar/", extra)
+        self.assertNotIn("/licenca/salvar/", extra)
