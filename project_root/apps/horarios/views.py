@@ -126,6 +126,7 @@ class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
 
             raise PermissionDenied('Sem permissão para planejar horários desta matriz.')
         dados = services.montar_dados(matriz, unidade)
+        bloqueada = not services.grade_liberada(matriz, unidade)
         request.session[ListaMatrizesView.CHAVE_SESSAO] = matriz.pk
         base = f'?unidade_id={unidade.pk}'
         urls = {
@@ -134,6 +135,8 @@ class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
             'salvar': reverse('horarios:salvar', args=[matriz.pk]),
             'finalizar': reverse('horarios:finalizar', args=[matriz.pk]),
             'reabrir': reverse('horarios:reabrir', args=[matriz.pk]),
+            'alternativa': reverse('horarios:alternativa', args=[matriz.pk]),
+            'alternativa_excluir': reverse('horarios:alternativa_excluir', args=[matriz.pk]),
             'xlsx_matriz': reverse('horarios:xlsx_matriz', args=[matriz.pk]) + base,
             'imprimir_matriz': reverse('horarios:imprimir_matriz', args=[matriz.pk]) + base,
             'xlsx_plano': reverse('horarios:xlsx_plano', args=[0]).replace('/0/', '/__ID__/'),
@@ -165,7 +168,8 @@ class PlanejamentoView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
             'matrizes_unidade': CurriculumMatrix.objects.filter(
                 unidades=unidade, is_vigente=True
             ).order_by('curso__nome', 'turno', 'nome').distinct(),
-            'pode_editar': can_user_edit_within_window(request.user, unidade),
+            'pode_editar': can_user_edit_within_window(request.user, unidade) and not bloqueada,
+            'bloqueada': bloqueada,
             'modo_inicial': request.GET.get('modo', 'geral'),
             'plano_inicial': request.GET.get('plano', ''),
             'unidade_id': unidade.pk,
@@ -186,6 +190,8 @@ class _GradeJsonView(LoginRequiredMixin, PerfilRequiredMixin, View):
             return _json_erro(
                 'Janela de entrega fechada: o horário não pode ser alterado agora.', 403
             )
+        if self.exige_edicao and not services.grade_liberada(matriz, unidade):
+            return _json_erro('Conclua a alocação desta matriz antes de montar a grade.', 409)
         try:
             carga = services.CargaMatriz(matriz, unidade)
             return self.processar(request, carga, _corpo(request))
@@ -269,6 +275,27 @@ class ReabrirGradeView(_GradeJsonView):
             carga, periodo, turma_id, rotulo, corpo.get('aulas'), plano
         )
         return _retorno_plano(plano, conflitos, resumo)
+
+
+class CriarGradeAlternativaView(_GradeJsonView):
+    """Grade alternativa do período (turma 2, 3...) para componentes com mais de uma turma."""
+    exige_edicao = True
+
+    def processar(self, request, carga, corpo):
+        plano = services.criar_grade_alternativa(carga, str(corpo.get('periodo') or ''), request.user)
+        return JsonResponse({
+            'ok': True, 'message': f'{plano.periodo} · {plano.turma_rotulo}: grade criada.',
+            'chave': services.chave_plano(plano.periodo, None, plano.turma_rotulo),
+        })
+
+
+class ExcluirGradeAlternativaView(_GradeJsonView):
+    exige_edicao = True
+
+    def processar(self, request, carga, corpo):
+        periodo, _turma_id, rotulo = _identidade(corpo)
+        services.excluir_grade_alternativa(carga, periodo, rotulo)
+        return JsonResponse({'ok': True, 'message': 'Grade alternativa excluída.'})
 
 
 # ------------------------------------------------------------------ exportação

@@ -20,7 +20,10 @@
   .pl-eixos { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:1rem; align-items:start; }
   .pl-eixo { min-width:0; background:#fff; border:1px solid var(--bd); border-radius:1rem; overflow:hidden; box-shadow:0 1px 2px rgba(15,23,42,.05); }
   .pl-eixo > h3 { margin:0; display:flex; align-items:center; gap:.5rem; box-sizing:border-box; height:3.9rem; padding:.6rem 1rem;
-                  background:var(--az); color:#fff; font-size:1rem; font-weight:900; line-height:1.2; }
+                  background:var(--eixo,var(--az)); color:#fff; font-size:1rem; font-weight:900; line-height:1.2; }
+  .pl-eixo .pl-card { border-top:3px solid var(--eixo,var(--bd)); }
+  .pl-sub { border-radius:.4rem; padding:.05rem .45rem; font-size:.62rem; font-weight:900; background:var(--eixo-bg); color:var(--eixo); border:1px solid var(--eixo); }
+  .pl-a.off { background:#f8fafc; color:#94a3b8; border-color:#e2e8f0; cursor:not-allowed; }
   .pl-eixo > h3 span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
   .pl-eixo-corpo { padding:.9rem; display:grid; grid-template-columns:minmax(0,1fr); gap:.7rem; }
   .pl-card { min-width:0; box-sizing:border-box; height:17.25rem; border:1px solid var(--bd); border-radius:.9rem; padding:.9rem 1rem; display:flex; flex-direction:column; gap:.75rem; background:#fff; }
@@ -66,7 +69,7 @@
   <div class="pl-topo">
     <div>
       <h2>Grades de horário{% if unidade %} · {{ unidade.sigla }}{% endif %}</h2>
-      <p>Escolha a matriz para montar a grade semanal de cada turma. Período letivo {{ semestre }}.</p>
+      <p><i class="ph ph-calendar-blank" aria-hidden="true"></i> {{ semestre }}</p>
     </div>
     <div class="pl-filtros">
       {% if eh_desup %}
@@ -94,19 +97,17 @@
   <div class="pl-vazio">
     <i class="ph ph-buildings" style="font-size:2.6rem" aria-hidden="true"></i>
     <b>{% if eh_desup %}Escolha uma unidade{% else %}Seu usuário não está vinculado a uma unidade{% endif %}</b>
-    {% if eh_desup %}As matrizes da unidade aparecem aqui com o andamento das grades de horário.{% endif %}
   </div>
   {% elif not grupos %}
   <div class="pl-vazio">
     <i class="ph ph-file-text" style="font-size:2.6rem" aria-hidden="true"></i>
     <b>Nenhuma matriz vigente nesta unidade</b>
-    Cadastre ou ative uma matriz curricular para planejar os horários.
   </div>
   {% else %}
   <div class="pl-eixos" id="plEixos">
     {% for g in grupos %}
-    <section class="pl-eixo" aria-label="{{ g.nome }}">
-      <h3 title="{{ g.nome }}"><i class="ph {% if g.codigo == 'SUPERIOR' %}ph-graduation-cap{% else %}ph-student{% endif %}" aria-hidden="true"></i><span>{{ g.nome }}</span></h3>
+    <section class="pl-eixo" aria-label="{{ g.nome }}" style="--eixo:{{ g.cor }};--eixo-bg:{{ g.fundo }}">
+      <h3 title="{{ g.nome }}"><i class="ph {{ g.icone }}" aria-hidden="true"></i><span>{{ g.nome }}</span></h3>
       <div class="pl-eixo-corpo">
         {% for c in g.cards %}
         <article class="pl-card {{ c.situacao }}" data-busca="{{ c.nome }} {{ c.matriz.curso.sigla }} {{ c.matriz.curso.nome }} {{ c.modalidade_nome }}">
@@ -119,6 +120,7 @@
           </div>
           <div class="pl-tags">
             <span class="pl-turno {{ c.turno }}"><i class="ph ph-clock" aria-hidden="true"></i> {{ c.turno_nome }}</span>
+            {% if c.subeixo %}<span class="pl-sub"><i class="ph ph-house-line" aria-hidden="true"></i> {{ c.subeixo }}</span>{% endif %}
             {% if c.matriz.curso %}<span class="pl-sigla">{{ c.matriz.curso.sigla }}</span>{% endif %}
           </div>
           <div class="pl-grades" aria-label="Grades da matriz">
@@ -131,8 +133,12 @@
             <div class="pl-barra" role="progressbar" aria-label="Tempos distribuídos na grade" aria-valuenow="{{ c.percentual }}" aria-valuemin="0" aria-valuemax="100"><i style="width:{{ c.percentual }}%"></i></div>
           </div>
           <div class="pl-acoes">
-            <a class="pl-a pri" href="{% url 'horarios:planejamento' c.matriz.id %}?unidade_id={{ unidade.id }}"><i class="ph ph-calendar-dots" aria-hidden="true"></i>Abrir grade de horário</a>
-            <a class="pl-a sec" href="{% url 'alloc_curricular' %}?unidade_id={{ unidade.id }}&matriz_id={{ c.matriz.id }}" title="Ir para a alocação curricular desta matriz"><i class="ph ph-calendar-check" aria-hidden="true"></i>Alocação</a>
+            {% if c.liberada %}
+            <a class="pl-a pri" href="{% url 'horarios:planejamento' c.matriz.id %}?unidade_id={{ unidade.id }}"><i class="ph ph-calendar-dots" aria-hidden="true"></i>Grade</a>
+            {% else %}
+            <span class="pl-a off" aria-disabled="true" title="Conclua a alocação para montar a grade"><i class="ph ph-lock-simple" aria-hidden="true"></i>Grade</span>
+            {% endif %}
+            <a class="pl-a sec" href="{% url 'alloc_curricular' %}?unidade_id={{ unidade.id }}&matriz_id={{ c.matriz.id }}" title="Alocação"><i class="ph ph-calendar-check" aria-hidden="true"></i>Alocação</a>
           </div>
         </article>
         {% endfor %}

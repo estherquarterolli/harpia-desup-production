@@ -163,12 +163,13 @@ class DecisaoDaDesupTests(BaseAberturaTurma):
         self.assertContains(resp, 'Abertura de turma adicional')
 
 
-class TurmaPorComponenteTests(TestCase):
-    """Ensino superior (e demais matrizes sem regente): 2ª turma do componente só com a DESUP."""
+class ComponenteBase(TestCase):
+    """Matriz sem regente com um componente e uma turma (linha) já declarada."""
+    modalidade = niveis.MEDIO
 
     def setUp(self):
         self.unidade = Unidade.objects.create(nome='Instituto Superior', sigla='ISU')
-        curso = Course.objects.create(nome='Pedagogia', sigla='PED', modalidade=niveis.SUPERIOR)
+        curso = Course.objects.create(nome='Pedagogia', sigla='PED', modalidade=self.modalidade)
         CourseUnit.objects.create(curso=curso, unidade=self.unidade)
         self.matriz = CurriculumMatrix.objects.create(
             curso=curso, nome='MC-PED', turno='N', is_vigente=True, is_rascunho=False,
@@ -191,6 +192,10 @@ class TurmaPorComponenteTests(TestCase):
 
     def linhas(self):
         return self.comp.alocacoes_turma_docente.count()
+
+
+class TurmaPorComponenteTests(ComponenteBase):
+    """Anos finais / Ensino Médio (sem regente): 2ª turma do componente só com a DESUP."""
 
     def test_unidade_nao_abre_segunda_turma_sozinha(self):
         with self.assertRaises(services.AlocacaoError) as ctx:
@@ -218,3 +223,48 @@ class TurmaPorComponenteTests(TestCase):
             self.comp, self.unidade, services.SEM_PROFESSOR, services.NOVA_LINHA, usuario=self.desup
         )
         self.assertEqual(self.linhas(), 2)
+
+
+class TurmaNoEnsinoSuperiorTests(ComponenteBase):
+    """Ensino superior: a unidade abre a 2ª turma sem pedir à DESUP."""
+    modalidade = niveis.SUPERIOR
+
+    def test_unidade_nao_abre_segunda_turma_sozinha(self):
+        services.definir_escolha(
+            self.comp, self.unidade, services.SEM_PROFESSOR, services.NOVA_LINHA, usuario=self.coord
+        )
+        self.assertEqual(self.linhas(), 2)
+        self.comp.refresh_from_db()
+        self.assertEqual(self.comp.quantidade_turmas, 2)
+
+    def test_pedido_aprovado_abre_a_turma(self):
+        with self.assertRaises(services.AlocacaoError):
+            services.solicitar_turma_componente(self.comp, self.unidade, 'Turma lotada.', self.coord)
+
+
+class TurnoDeOfertaTests(ComponenteBase):
+    """Cada linha é uma turma; a turma pode ser oferecida em outro turno."""
+    modalidade = niveis.SUPERIOR
+
+    def test_turma_em_outro_turno_e_volta_ao_da_matriz(self):
+        linha = self.comp.alocacoes_turma_docente.get()
+        msg, linha = services.definir_turno_linha(self.comp, self.unidade, linha.pk, 'm')
+        self.assertEqual(linha.turno, 'M')
+        self.assertIn('manhã', msg)
+        _msg, linha = services.definir_turno_linha(self.comp, self.unidade, linha.pk, 'N')
+        self.assertEqual(linha.turno, '')  # N é o turno da matriz
+
+    def test_turno_invalido(self):
+        linha = self.comp.alocacoes_turma_docente.get()
+        with self.assertRaises(services.AlocacaoError):
+            services.definir_turno_linha(self.comp, self.unidade, linha.pk, 'X')
+
+    def test_remover_turma_ajusta_a_quantidade(self):
+        _msg, nova, _ = services.definir_escolha(
+            self.comp, self.unidade, services.SEM_PROFESSOR, services.NOVA_LINHA, usuario=self.desup
+        )
+        self.comp.refresh_from_db()
+        self.assertEqual(self.comp.quantidade_turmas, 2)
+        services.remover_linha(self.comp, self.unidade, nova.pk)
+        self.comp.refresh_from_db()
+        self.assertEqual(self.comp.quantidade_turmas, 1)

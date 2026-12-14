@@ -2,6 +2,7 @@
 já cadastrados, monta o conjunto de dados que a tela usa (uma única fonte para todos os
 modos de visualização) e grava/finaliza a grade. As regras de conflito ficam em `regras`.
 """
+import re
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -67,11 +68,40 @@ def _ordem_periodo(valor):
     return (int(digitos) if digitos else 99, str(valor))
 
 
-def eixo_da_matriz(matriz):
-    from apps.allocations.views import GRUPOS_ENSINO
+def visual_da_matriz(matriz):
+    """Eixo (Ed. Infantil, Anos Iniciais...), cor e ícone da matriz — iguais aos da alocação."""
+    from apps.courses import niveis
 
-    codigo = matriz.curso.modalidade if matriz.curso_id and matriz.curso.modalidade else 'SUPERIOR'
-    return codigo, dict(GRUPOS_ENSINO).get(codigo, 'Ensino Superior')
+    return niveis.visual_eixo(matriz.curso.modalidade if matriz.curso_id else None)
+
+
+def eixo_da_matriz(matriz):
+    visual = visual_da_matriz(matriz)
+    return visual['codigo'], visual['nome']
+
+
+# Grade alternativa: a "Turma 2" (3, 4...) de um período cujos componentes têm mais
+# de uma turma. A grade principal (rótulo vazio) é a turma 1.
+_ROTULO_ALTERNATIVA = re.compile(r'^Turma (\d+)$')
+
+
+def numero_da_grade(turma_id, rotulo):
+    """1 = grade principal; N >= 2 = grade alternativa da turma N (fora do CAP com turma)."""
+    if turma_id:
+        return 1
+    casamento = _ROTULO_ALTERNATIVA.match(rotulo or '')
+    return int(casamento.group(1)) if casamento else 1
+
+
+def rotulo_alternativa(numero):
+    return f'Turma {numero}'
+
+
+def grade_liberada(matriz, unidade, semestre=None):
+    """A grade de horários só é montada com a alocação da matriz concluída."""
+    from apps.allocations.services import alocacao_concluida
+
+    return alocacao_concluida(matriz, unidade, semestre)
 
 
 # ------------------------------------------------------- carga de dados da matriz
@@ -101,6 +131,7 @@ class CargaMatriz:
         self.periodos = sorted(self.comps_por_periodo, key=_ordem_periodo)
 
         self.docentes_linhas = self._linhas_docentes()
+        self.linhas_por_comp = self._linhas_por_componente()
         self.disponibilidade = disponibilidade_de(
             {pid for linhas in self.docentes_linhas.values() for (_, pid, _) in linhas}
         )
@@ -126,6 +157,35 @@ class CargaMatriz:
             )
         return linhas
 
+    def _linhas_por_componente(self):
+        """Todas as linhas (turmas) de cada componente, na ordem: inclui carência."""
+        from apps.allocations.models import AlocacaoTurmaDocente
+
+        ids = [c.id for lista in self.comps_por_periodo.values() for c in lista]
+        linhas = defaultdict(list)  # comp_id -> [(docente_id, nome, turno)]
+        if self.matriz.turma_unica:
+            return linhas
+        qs = (
+            AlocacaoTurmaDocente.objects.filter(
+                alocacao_curricular__unidade=self.unidade,
+                alocacao_curricular__semestre=self.semestre,
+                componente_matriz_id__in=ids,
+            )
+            .select_related('docente')
+            .order_by('pk')
+        )
+        for linha in qs:
+            linhas[linha.componente_matriz_id].append(
+                (linha.docente_id, linha.docente.nome if linha.docente_id else '', linha.turno)
+            )
+        return linhas
+
+    def turmas_do_periodo(self, periodo):
+        """Maior número de turmas entre os componentes do período (1 = sem alternativa)."""
+        return max(
+            [len(self.linhas_por_comp.get(c.id, ())) for c in self.comps_por_periodo.get(periodo, ())] or [1]
+        ) or 1
+
     def turmas_cap(self):
         from apps.allocations.services import turmas_cap_da_matriz
 
@@ -141,13 +201,22 @@ class CargaMatriz:
                 lista.append({'id': pid, 'nome': nome})
         return lista
 
-    def componentes_da_grade(self, periodo, turma_id=None):
+    def componentes_da_grade(self, periodo, turma_id=None, rotulo=''):
+        numero = numero_da_grade(turma_id, rotulo)
         itens = []
         for c in self.comps_por_periodo.get(periodo, ()):
+            linhas = self.linhas_por_comp.get(c.id, ())
+            if numero > 1 and len(linhas) < numero:
+                continue  # grade alternativa: só os componentes que têm esta turma
             previstos = tempos_previstos(c)
             cc = c.componente_curricular
             obrigatorio = cc.obrigatoria if cc is not None else True
-            docentes = self.docentes_do_componente(c.id, turma_id)
+            if numero > 1:
+                docente_id, nome, _turno = linhas[numero - 1]
+                docentes = [{'id': docente_id, 'nome': nome}] if docente_id else []
+            else:
+                docentes = self.docentes_do_componente(c.id, turma_id)
+            turno_linha = linhas[numero - 1][2] if len(linhas) >= numero else ''
             itens.append({
                 'id': c.id, 'cc': c.componente_curricular_id, 'nome': c.nome_disciplina,
                 'codigo': c.codigo, 'obrigatorio': obrigatorio,
@@ -155,6 +224,8 @@ class CargaMatriz:
                 'previstos': previstos, 'docentes': docentes,
                 'tem_docente': bool(docentes),
                 'regencia': bool(c.na_regencia) if self.matriz.turma_unica else False,
+                'turmas': max(len(linhas), 1),
+                'outro_turno': NOME_TURNO.get(turno_linha, '') if turno_linha and turno_linha != self.turno else '',
             })
         return itens
 
@@ -228,7 +299,7 @@ def aulas_externas(semestre, unidade, docente_ids, sala_ativa=True, excluir_plan
 
 def aulas_do_cliente(carga, periodo, turma_id, itens, plano_id=None, rotulo=''):
     """Valida e converte o rascunho enviado pela tela. Ignora itens inválidos e repetidos."""
-    info = {c['id']: c for c in carga.componentes_da_grade(periodo, turma_id)}
+    info = {c['id']: c for c in carga.componentes_da_grade(periodo, turma_id, rotulo)}
     nomes_docentes = {
         d['id']: d['nome'] for c in info.values() for d in c['docentes']
     }
@@ -325,7 +396,50 @@ def _validar_identidade(carga, periodo, turma_id, rotulo):
         if turma is None:
             raise PlanejamentoError('Turma inexistente neste período.', 404)
         rotulo = turma.identificador
+    numero = numero_da_grade(turma_id, rotulo)
+    if numero > 1 and numero > carga.turmas_do_periodo(periodo):
+        raise PlanejamentoError('Nenhum componente deste período tem esta turma.', 404)
     return (rotulo or '')[:80]
+
+
+def proxima_alternativa(carga, periodo, existentes=None):
+    """Número da próxima grade alternativa do período, ou None quando não cabe outra."""
+    if carga.matriz.turma_unica:
+        return None
+    if existentes is None:
+        existentes = set(
+            PlanejamentoHorario.objects.filter(
+                unidade=carga.unidade, matriz=carga.matriz, periodo=periodo,
+                ano_semestre=carga.semestre, turma__isnull=True,
+            ).values_list('turma_rotulo', flat=True)
+        )
+    for numero in range(2, carga.turmas_do_periodo(periodo) + 1):
+        if rotulo_alternativa(numero) not in existentes:
+            return numero
+    return None
+
+
+@transaction.atomic
+def criar_grade_alternativa(carga, periodo, usuario=None):
+    """Cria a grade da turma 2 (3, 4...) do período: componentes com mais de uma turma."""
+    if periodo not in carga.periodos:
+        raise PlanejamentoError('Período inexistente nesta matriz.', 404)
+    numero = proxima_alternativa(carga, periodo)
+    if numero is None:
+        raise PlanejamentoError('Nenhum componente deste período tem outra turma.', 409)
+    return PlanejamentoHorario.objects.create(
+        unidade=carga.unidade, matriz=carga.matriz, periodo=periodo,
+        turma_rotulo=rotulo_alternativa(numero), turno=carga.turno,
+        ano_semestre=carga.semestre, atualizado_por=usuario,
+    )
+
+
+@transaction.atomic
+def excluir_grade_alternativa(carga, periodo, rotulo):
+    plano = obter_plano(carga, periodo, None, rotulo)
+    if plano is None or numero_da_grade(None, rotulo) < 2:
+        raise PlanejamentoError('Grade alternativa não encontrada.', 404)
+    plano.delete()
 
 
 @transaction.atomic
@@ -388,7 +502,8 @@ def reabrir(plano, usuario=None):
 def montar_dados(matriz, unidade, semestre=None):
     """Tudo o que os modos de visualização usam (única fonte de dados da tela)."""
     carga = CargaMatriz(matriz, unidade, semestre)
-    eixo, eixo_nome = eixo_da_matriz(matriz)
+    visual = visual_da_matriz(matriz)
+    eixo, eixo_nome = visual['codigo'], visual['nome']
 
     existentes = {
         chave_plano(p.periodo, p.turma_id, p.turma_rotulo): p
@@ -425,7 +540,7 @@ def montar_dados(matriz, unidade, semestre=None):
         descritores.items(), key=lambda kv: (_ordem_periodo(kv[1]['periodo']), kv[1]['rotulo'])
     ):
         existente = existentes.get(chave)
-        componentes = carga.componentes_da_grade(d['periodo'], d['turma_id'])
+        componentes = carga.componentes_da_grade(d['periodo'], d['turma_id'], d['rotulo'])
         info = {c['id']: c for c in componentes}
         aulas_regras = [aula_de_banco(ha) for ha in aulas_db.get(existente.pk, [])] if existente else []
         outras = [a for a in externas_todas if not existente or a['plano'] != existente.pk]
@@ -443,7 +558,16 @@ def montar_dados(matriz, unidade, semestre=None):
             'status': existente.status if existente else 'NOVO',
             'atualizado_em': f'{timezone.localtime(existente.atualizado_em):%d/%m/%Y %H:%M}' if existente else '',
             'componentes': componentes, 'aulas': itens, 'resumo': resumo, 'conflitos': conflitos,
+            'alternativa': numero_da_grade(d['turma_id'], d['rotulo']) > 1,
         })
+    rotulos_existentes = defaultdict(set)
+    for p in existentes.values():
+        if not p.turma_id:
+            rotulos_existentes[p.periodo].add(p.turma_rotulo)
+    alternativas = {
+        periodo: proxima_alternativa(carga, periodo, rotulos_existentes[periodo])
+        for periodo in carga.periodos
+    }
 
     # aulas de docentes em OUTRAS matrizes/grades (a tela cruza com as desta matriz)
     externas = [
@@ -465,6 +589,8 @@ def montar_dados(matriz, unidade, semestre=None):
     return {
         'matriz': {
             'id': matriz.pk, 'nome': matriz.nome, 'eixo': eixo, 'eixo_nome': eixo_nome,
+            'eixo_cor': visual['cor'], 'eixo_fundo': visual['fundo'], 'eixo_icone': visual['icone'],
+            'subeixo': visual['subeixo'],
             'curso': matriz.curso.nome if matriz.curso_id else '', 'turno': carga.turno,
             'turno_nome': NOME_TURNO.get(carga.turno, ''), 'periodo_letivo': carga.semestre,
             'rotulo_credito': matriz.rotulo_credito, 'turma_unica': matriz.turma_unica,
@@ -473,6 +599,7 @@ def montar_dados(matriz, unidade, semestre=None):
         'dias': [{'id': d, 'nome': NOMES_DIAS[d][0], 'curto': NOMES_DIAS[d][1]} for d in DIAS_VALIDOS],
         'tempos': [_tempo_dict(t) for t in carga.tempos],
         'planos': planos,
+        'alternativas': alternativas,
         'docentes': list(docentes.values()),
         'externas': externas,
     }
@@ -500,6 +627,7 @@ def resumo_matrizes(unidade, semestre=None):
     distribuídos na grade. Poucas consultas, sem montar as grades inteiras.
     """
     from apps.allocations.views import GRUPOS_ENSINO
+    from apps.courses import niveis
     from apps.courses.models import ClassGroup, CurriculumMatrix, MatrixComponent
 
     semestre = semestre or semestre_atual()
@@ -568,9 +696,12 @@ def resumo_matrizes(unidade, semestre=None):
             situacao = 'andamento'
         else:
             situacao = 'nao_iniciada'
-        eixo, _nome = eixo_da_matriz(m)
+        visual = visual_da_matriz(m)
+        eixo = visual['codigo']
         por_grupo[eixo].append({
             'matriz': m,
+            'subeixo': visual['subeixo'],
+            'liberada': grade_liberada(m, unidade, semestre),
             'nome': m.nome or (f'Matriz - {m.curso.sigla}' if m.curso_id else 'Matriz'),
             'modalidade_nome': m.regras_modalidade.nome,
             'turno': m.turno or TURNO_PADRAO,
@@ -586,5 +717,9 @@ def resumo_matrizes(unidade, semestre=None):
         })
     codigos = [c for c in ordem_grupo if c in por_grupo] + sorted(set(por_grupo) - set(ordem_grupo))
     return [
-        {'codigo': c, 'nome': nomes_grupo.get(c, c), 'cards': por_grupo[c]} for c in codigos
+        {
+            'codigo': c, 'nome': nomes_grupo.get(c, c), 'cards': por_grupo[c],
+            'cor': niveis.cores_eixo(c)[0], 'fundo': niveis.cores_eixo(c)[1], 'icone': niveis.icone_eixo(c),
+        }
+        for c in codigos
     ]

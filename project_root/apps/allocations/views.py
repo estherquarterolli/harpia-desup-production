@@ -16,23 +16,15 @@ from apps.core.services import build_window_lock_context, enforce_window_or_redi
 TURNO_PADRAO_ALOCACAO = 'M'
 
 
-# Ordem e rótulo dos grupos da grade de matrizes (nível de ensino).
-GRUPOS_ENSINO = [
-    ('INFANTIL', 'Educação Infantil'),
-    ('FUND_INICIAIS', 'Anos Iniciais'),
-    ('FUND_FINAIS', 'Anos Finais'),
-    ('ESPECIAL', 'Educação Especial'),
-    ('MEDIO', 'Ensino Médio'),
-    ('NORMAL', 'Curso Normal'),
-    ('TEC_INTEGRADO', 'Técnico integrado ao Ensino Médio'),
-    ('TEC_SUBSEQUENTE', 'Técnico subsequente'),
-    ('EJA', 'EJA'),
-    ('SUPERIOR', 'Ensino Superior'),
-]
+# Ordem e rótulo dos eixos da grade de matrizes (nível de ensino). Fonte única:
+# `courses.niveis.EIXOS` — a Casa da Criança fica dentro da Ed. Infantil.
+from apps.courses import niveis as _niveis
+
+GRUPOS_ENSINO = [(codigo, nome) for codigo, nome, _familia in _niveis.EIXOS]
 
 
 def _agrupar_cards(cards):
-    """Separa os cartões por nível de ensino, na ordem de GRUPOS_ENSINO."""
+    """Separa os cartões por eixo de ensino, na ordem de GRUPOS_ENSINO."""
     nomes = dict(GRUPOS_ENSINO)
     por_grupo = {}
     for card in cards:
@@ -42,13 +34,19 @@ def _agrupar_cards(cards):
     for codigo in ordem:
         if codigo not in por_grupo:
             continue
-        itens = por_grupo[codigo]
+        # Dentro do eixo, as matrizes sem subdivisão vêm antes (ex.: Casa da Criança por último).
+        itens = sorted(por_grupo[codigo], key=lambda c: c.get('subeixo') or '')
         ofertados = sum(c['ofertados'] for c in itens)
         preenchidos = sum(c['preenchidos'] for c in itens)
         pendentes = sum(c['pendentes'] for c in itens)
+        cor, fundo = _niveis.cores_eixo(codigo)
         grupos.append({
             'codigo': codigo,
             'nome': nomes.get(codigo, codigo),
+            'familia': _niveis.familia_eixo(codigo),
+            'cor': cor,
+            'fundo': fundo,
+            'icone': _niveis.icone_eixo(codigo),
             'cards': itens,
             'total': len(itens),
             'completas': sum(1 for c in itens if c['completa']),
@@ -251,8 +249,10 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
                     and any(linha.turma_id for linha in componente.linhas_carregadas)
                 )
 
-            # Turma adicional por componente: limite sem pedido e pedidos aguardando a DESUP.
-            if unidade_selecionada is not None and not turma_unica:
+            # Turma adicional por componente: limite sem pedido e pedidos aguardando a DESUP
+            # (só da Ed. Infantil ao Ensino Médio; o ensino superior não tem essa trava).
+            turma_extra_requer_desup = matriz_selecionada.regras_modalidade.turma_extra_requer_desup
+            if unidade_selecionada is not None and not turma_unica and turma_extra_requer_desup:
                 pendentes_turma = services.componentes_com_pedido_pendente(
                     unidade_selecionada,
                     [c.pk for c in matriz_selecionada.componentes_carregados],
@@ -276,6 +276,14 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
                 'componentes': matriz_selecionada.componentes_carregados,
                 'rotulo_credito': matriz_selecionada.rotulo_credito,
                 'turma_unica': turma_unica,
+                'turma_extra_requer_desup': turma_extra_requer_desup,
+                'alocacao_concluida': pendentes_matriz == 0 and (
+                    not turma_unica or bool(turmas)
+                ),
+                'eixo': _niveis.visual_eixo(
+                    matriz_selecionada.curso.modalidade if matriz_selecionada.curso_id else None
+                ),
+                'turnos': [('M', 'Manhã'), ('T', 'Tarde'), ('N', 'Noite')],
             }
             if turma_unica:
                 entrada['etapas'] = services.etapas_da_matriz(matriz_selecionada)
@@ -390,13 +398,18 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
                     'completa': qtd_total > 0 and qtd_pendentes == 0,
                     # CAP: "Tempos/sem" no lugar de "HA/sem" e quadro de turmas/regentes.
                     'cap': regras.cap,
-                    'grupo': matriz.curso.modalidade if matriz.curso_id else 'SUPERIOR',
+                    'grupo': _niveis.eixo_de(matriz.curso.modalidade if matriz.curso_id else None),
+                    'subeixo': _niveis.subeixo_de(matriz.curso.modalidade if matriz.curso_id else None),
                     'modalidade_nome': regras.nome,
                     'rotulo_credito_curto': regras.rotulo_credito_curto,
                     'turma_unica': matriz.turma_unica,
                     'periodos': periodos_resumo,
                     'total_turmas': total_turmas,
                     'turmas_com_regente': turmas_com_regente,
+                    # Grade de horários só com a alocação concluída (sem pendência).
+                    'alocacao_concluida': qtd_total > 0 and qtd_pendentes == 0 and (
+                        not matriz.turma_unica or total_turmas > 0
+                    ),
                 })
             context['modo_matrizes'] = True
             grupos_cards = _agrupar_cards(matrizes_cards)
@@ -578,6 +591,16 @@ class AlocarDocenteComponenteView(LoginRequiredMixin, PerfilRequiredMixin, View)
             if request.POST.get('acao') == 'remover':
                 msg = services.remover_linha(comp, unidade, linha_id)
                 reload = True
+            elif request.POST.get('acao') == 'turno':
+                msg, linha = services.definir_turno_linha(
+                    comp, unidade, linha_id, request.POST.get('turno', '')
+                )
+                if _eh_ajax(request):
+                    return JsonResponse({
+                        'ok': True, 'message': msg, 'linha_id': linha.pk,
+                        'turno': linha.turno, 'turno_nome': linha.get_turno_display() if linha.turno else '',
+                    })
+                return _resposta_ok(request, msg)
             else:
                 msg, linha, reload = services.definir_escolha(
                     comp, unidade, docente_id_param, linha_id, usuario=user
