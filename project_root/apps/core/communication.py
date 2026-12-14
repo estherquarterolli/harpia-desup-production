@@ -1,9 +1,13 @@
 """Política global, preferências pessoais e interfaces de comunicação."""
+import logging
+from email.utils import parseaddr
+
 from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.mail import EmailMessage, get_connection
 from django.db import transaction
 from django.db.models import Q
 from django.http import Http404
@@ -15,6 +19,9 @@ from django.views import View
 from apps.accounts.models import User
 from .audit import registrar
 from .models import ConfiguracaoComunicacao, PreferenciaComunicacao, Unidade
+
+logger = logging.getLogger(__name__)
+BCC_CHUNK_SIZE = 50
 
 
 def pode_gerenciar_comunicacao(user):
@@ -63,6 +70,145 @@ class PreferenciaComunicacaoForm(forms.ModelForm):
         model = PreferenciaComunicacao
         fields = ('receber_emails', 'unidades_silenciadas')
         widgets = {'unidades_silenciadas': forms.CheckboxSelectMultiple()}
+
+
+class EnviarEmailUnidadesForm(forms.Form):
+    """Formulário administrativo para envio de comunicados por e-mail às unidades."""
+
+    MODO_TODAS = 'todas'
+    MODO_SELECIONADAS = 'selecionadas'
+
+    modo_envio = forms.ChoiceField(
+        label='Destinatários',
+        choices=(
+            (MODO_TODAS, 'Todas as unidades ativas'),
+            (MODO_SELECIONADAS, 'Unidades selecionadas'),
+        ),
+        initial=MODO_TODAS,
+        widget=forms.RadioSelect(),
+    )
+    unidades = forms.ModelMultipleChoiceField(
+        label='Unidades',
+        queryset=Unidade.objects.none(),
+        required=False,
+        widget=forms.CheckboxSelectMultiple(),
+    )
+    assunto = forms.CharField(label='Assunto', max_length=150)
+    mensagem = forms.CharField(label='Mensagem', widget=forms.Textarea(attrs={'rows': 6}))
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['unidades'].queryset = Unidade.objects.filter(status=True).order_by('nome')
+
+    def clean_assunto(self):
+        assunto = (self.cleaned_data.get('assunto') or '').strip()
+        if not assunto:
+            raise ValidationError('Informe o assunto do e-mail.')
+        return assunto
+
+    def clean_mensagem(self):
+        mensagem = (self.cleaned_data.get('mensagem') or '').strip()
+        if not mensagem:
+            raise ValidationError('Informe a mensagem do e-mail.')
+        return mensagem
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get('modo_envio') == self.MODO_SELECIONADAS and not cleaned.get('unidades'):
+            self.add_error('unidades', 'Selecione ao menos uma unidade para o envio.')
+        return cleaned
+
+
+def _remetente_sistema():
+    remetente = (getattr(settings, 'DEFAULT_FROM_EMAIL', '') or settings.HARPIA_NOTIFICATION_EMAIL or '').strip()
+    exibicao = parseaddr(remetente)[1] or settings.HARPIA_NOTIFICATION_EMAIL
+    return remetente, exibicao
+
+
+def _resolver_destinatarios_unidades(unidades):
+    """Retorna e-mails únicos de coordenadores ativos das unidades e quais ficaram sem destinatário."""
+    unidades_lista = list(unidades)
+    if not unidades_lista:
+        return [], [], []
+    registros = (
+        User.objects.filter(
+            unidade__in=unidades_lista,
+            perfil=User.Perfil.COORDENADOR_UNIDADE,
+            is_active=True,
+        )
+        .exclude(email='')
+        .order_by('unidade_id', 'email')
+        .values_list('unidade_id', 'email')
+    )
+    vistos = set()
+    destinatarios = []
+    unidades_com_email_ids = set()
+    for unidade_id, email in registros:
+        endereco = (email or '').strip()
+        if not endereco:
+            continue
+        unidades_com_email_ids.add(unidade_id)
+        chave = endereco.casefold()
+        if chave not in vistos:
+            vistos.add(chave)
+            destinatarios.append(endereco)
+    unidades_com_email = [u for u in unidades_lista if u.pk in unidades_com_email_ids]
+    unidades_sem_email = [u for u in unidades_lista if u.pk not in unidades_com_email_ids]
+    return destinatarios, unidades_com_email, unidades_sem_email
+
+
+def _enviar_email_unidades(request, form):
+    """Envia comunicado em cópia oculta (BCC) pelo e-mail do sistema e registra auditoria."""
+    modo = form.cleaned_data['modo_envio']
+    if modo == EnviarEmailUnidadesForm.MODO_TODAS:
+        unidades_alvo = Unidade.objects.filter(status=True).order_by('nome')
+    else:
+        unidades_alvo = form.cleaned_data['unidades'].order_by('nome')
+
+    destinatarios, unidades_com_email, unidades_sem_email = _resolver_destinatarios_unidades(unidades_alvo)
+    if not destinatarios:
+        return (
+            False,
+            'Nenhum coordenador de unidade ativo com e-mail cadastrado foi encontrado para o envio.',
+            unidades_sem_email,
+        )
+
+    remetente, _ = _remetente_sistema()
+    assunto = form.cleaned_data['assunto']
+    mensagem = form.cleaned_data['mensagem']
+
+    with get_connection() as connection:
+        for inicio in range(0, len(destinatarios), BCC_CHUNK_SIZE):
+            lote = destinatarios[inicio:inicio + BCC_CHUNK_SIZE]
+            email = EmailMessage(
+                subject=assunto,
+                body=mensagem,
+                from_email=remetente,
+                to=[remetente],
+                bcc=lote,
+                connection=connection,
+            )
+            if email.send(fail_silently=False) != 1:
+                raise RuntimeError('O serviço de e-mail não confirmou o envio do comunicado.')
+
+    registrar(
+        request,
+        'COMUNICADO_EMAIL_ENVIADO',
+        (
+            f'Comunicado enviado por e-mail para {len(destinatarios)} destinatário(s) '
+            f'em {len(unidades_com_email)} unidade(s) ({modo}).'
+        ),
+        categoria='OUTRO',
+        entidade='Comunicação',
+        objeto=assunto,
+        objeto_id='',
+        absorver=False,
+    )
+    return (
+        True,
+        f'E-mail enviado para {len(destinatarios)} destinatário(s) de {len(unidades_com_email)} unidade(s).',
+        unidades_sem_email,
+    )
 
 
 def _estado(config):
@@ -148,7 +294,11 @@ def comunicacao_admin(request, site, opts):
     if not pode_gerenciar_comunicacao(request.user):
         raise PermissionDenied
     usuarios = User.objects.filter(Q(perfil=User.Perfil.DESUP) | Q(pk=request.user.pk)).order_by('email')
-    usuario_id = request.POST.get('usuario') if request.method == 'POST' else request.GET.get('usuario', str(request.user.pk))
+    usuario_id = (
+        request.POST.get('usuario', str(request.user.pk))
+        if request.method == 'POST'
+        else request.GET.get('usuario', str(request.user.pk))
+    )
     if not str(usuario_id or '').isdecimal():
         raise Http404
     usuario = get_object_or_404(usuarios, pk=usuario_id)
@@ -156,23 +306,50 @@ def comunicacao_admin(request, site, opts):
     global_ = ConfiguracaoComunicacaoForm(
         instance=ConfiguracaoComunicacao.objects.filter(pk=1).first(), prefix='global',
     )
+    email_form = EnviarEmailUnidadesForm(prefix='email')
+    _, email_remetente = _remetente_sistema()
     admin_url = reverse(f'{site.name}:core_configuracaocomunicacao_changelist')
     if request.method == 'POST':
         acao = request.POST.get('acao')
         if acao == 'preferencia':
             pessoal, salvo = _salvar_preferencia(request, usuario)
+            if salvo:
+                messages.success(request, 'Configuração de comunicação salva.')
+                return redirect(f'{admin_url}?usuario={usuario.pk}')
         elif acao == 'global':
             global_, salvo = _salvar_global(request)
+            if salvo:
+                messages.success(request, 'Configuração de comunicação salva.')
+                return redirect(f'{admin_url}?usuario={usuario.pk}')
+        elif acao == 'enviar_email':
+            email_form = EnviarEmailUnidadesForm(request.POST, prefix='email')
+            if email_form.is_valid():
+                try:
+                    enviado, resumo, unidades_sem_email = _enviar_email_unidades(request, email_form)
+                except Exception as exc:
+                    logger.error('Falha ao enviar comunicado por e-mail erro=%s', type(exc).__name__)
+                    messages.error(request, 'Não foi possível enviar o e-mail. Verifique a configuração SMTP e tente novamente.')
+                else:
+                    if enviado:
+                        messages.success(request, resumo)
+                        if unidades_sem_email:
+                            siglas = ', '.join(u.sigla for u in unidades_sem_email[:10])
+                            if len(unidades_sem_email) > 10:
+                                siglas += ', ...'
+                            messages.warning(
+                                request,
+                                f'{len(unidades_sem_email)} unidade(s) sem coordenador ativo com e-mail não receberam o comunicado: {siglas}.',
+                            )
+                        return redirect(f'{admin_url}?usuario={usuario.pk}')
+                    messages.error(request, resumo)
         else:
             raise PermissionDenied('Ação de comunicação inválida.')
-        if salvo:
-            messages.success(request, 'Configuração de comunicação salva.')
-            return redirect(f'{admin_url}?usuario={usuario.pk}')
     return TemplateResponse(request, 'admin/core/comunicacao.html', {
         **site.each_context(request), 'title': 'Comunicação', 'opts': opts,
         'usuarios': usuarios, 'usuario_selecionado': usuario, 'form': pessoal,
-        'global_form': global_, 'admin_url': admin_url,
+        'global_form': global_, 'email_form': email_form, 'admin_url': admin_url,
         'email_principal': settings.HARPIA_NOTIFICATION_EMAIL,
+        'email_remetente': email_remetente,
     })
 
 
