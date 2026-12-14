@@ -32,24 +32,12 @@
 
             <div class="w-full sm:w-64">
                 <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Status</label>
-                <select name="status"
-                        class="w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition">
-                    <option value="">Todos</option>
-                    {% for value, label in status_choices %}
-                        <option value="{{ value }}" {% if filtro_status == value %}selected{% endif %}>{{ label }}</option>
-                    {% endfor %}
-                </select>
+                {% filtro_multiplo 'status' status_choices vazio='Todos' classe='w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition' %}
             </div>
 
             <div class="w-full sm:w-64">
                 <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Unidade</label>
-                <select name="unidade_id"
-                        class="w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition">
-                    <option value="" {% if not filtro_unidade %}selected{% endif %}>Todas as unidades</option>
-                    {% for u in unidades %}
-                        <option value="{{ u.id }}" {% if filtro_unidade == u.id|stringformat:"s" %}selected{% endif %}>{{ u.sigla }} — {{ u.nome }}</option>
-                    {% endfor %}
-                </select>
+                {% filtro_multiplo 'unidade_id' unidades vazio='Todas as unidades' formato='sigla_nome' classe='w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition' %}
             </div>
 
             <button type="submit"

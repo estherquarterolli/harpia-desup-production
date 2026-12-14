@@ -9,7 +9,7 @@ from django.utils import timezone
 from apps.allocations.models import AlocacaoTurmaDocente
 from apps.courses.models import MatrixComponent
 from apps.extra_curricular.models import PendenciaExtra, ParecerChoices
-from apps.professors.models import Professor, filtro_vinculo_empregaticio
+from apps.professors.models import Professor, filtro_vinculo_empregaticio, filtro_vinculos_empregaticios
 
 from .models import (
     ExcecaoCargaUnidade,
@@ -42,8 +42,26 @@ def _carga_extracurricular_aprovada(professor_ids, semestre):
     return totais
 
 
+def _como_lista(valor):
+    """Aceita um valor ou uma lista (filtros de múltipla escolha) e devolve lista de str."""
+    if valor is None or valor == '':
+        return []
+    if isinstance(valor, (list, tuple, set)):
+        return [str(v).strip() for v in valor if str(v).strip()]
+    return [str(valor).strip()]
+
+
 def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, turno=None, status=None, vinculo=None):
-    """Retorna indicadores consolidados, com filtros aplicados no servidor."""
+    """Retorna indicadores consolidados, com filtros aplicados no servidor.
+
+    unidade_id, curso_id, turno, status e vinculo aceitam um valor ou uma lista
+    (1 ou mais opções marcadas); lista vazia/None = sem filtro.
+    """
+    unidade_ids = [int(u) for u in _como_lista(unidade_id) if u.isdigit()]
+    curso_ids = [int(c) for c in _como_lista(curso_id) if c.isdigit()]
+    turnos = [t for t in _como_lista(turno) if t in {'M', 'T', 'N'}]
+    status_componente = [s for s in _como_lista(status) if s in MatrixComponent.StatusChoices.values]
+    vinculos = [v for v in _como_lista(vinculo) if v in dict(Professor.VinculoEmpregaticioChoices.choices)]
     hoje = timezone.localdate()
     semestre = semestre or f"{hoje.year}.{'1' if hoje.month <= 6 else '2'}"
 
@@ -59,17 +77,17 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
             to_attr="linhas_semestre",
         ),
     )
-    if unidade_id:
-        componentes = componentes.filter(matriz__unidades__id=unidade_id)
+    if unidade_ids:
+        componentes = componentes.filter(matriz__unidades__id__in=unidade_ids)
     # O semestre filtra as linhas de alocação (Prefetch acima), não as matrizes: a matriz
     # vigente vale para o semestre corrente mesmo com `periodo_letivo` de cadastro diferente
     # (a tela de Alocação Curricular também não filtra por esse campo).
-    if str(curso_id or '').isdigit():
-        componentes = componentes.filter(matriz__curso_id=curso_id)
-    if turno in {'M', 'T', 'N'}:
-        componentes = componentes.filter(matriz__turno=turno)
-    if status in MatrixComponent.StatusChoices.values:
-        componentes = componentes.filter(status=status)
+    if curso_ids:
+        componentes = componentes.filter(matriz__curso_id__in=curso_ids)
+    if turnos:
+        componentes = componentes.filter(matriz__turno__in=turnos)
+    if status_componente:
+        componentes = componentes.filter(status__in=status_componente)
     componentes = list(componentes.distinct())
 
     cargas_professor = defaultdict(Decimal)
@@ -109,7 +127,7 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
                 cargas_professor[docente_id] += _decimal(componente.ch_semanal)
 
             for unidade in componente.matriz.unidades.all():
-                if unidade_id and unidade.pk != int(unidade_id):
+                if unidade_ids and unidade.pk not in unidade_ids:
                     continue
                 chave_unidade = (unidade.pk, docente_id, chave_base)
                 if chave_unidade not in vistos_unidade:
@@ -117,17 +135,17 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
                     cargas_unidade[unidade.pk] += _decimal(componente.ch_semanal)
 
     professores_escopo = Professor.objects.filter(status=Professor.StatusChoices.ATIVO)
-    if unidade_id:
+    if unidade_ids:
         professores_escopo = professores_escopo.filter(
-            Q(unidades__id=unidade_id) | Q(unidade_principal_id=unidade_id)
+            Q(unidades__id__in=unidade_ids) | Q(unidade_principal_id__in=unidade_ids)
         ).distinct()
-    if vinculo in dict(Professor.VinculoEmpregaticioChoices.choices):
-        professores_escopo = professores_escopo.filter(filtro_vinculo_empregaticio(vinculo))
+    if vinculos:
+        professores_escopo = professores_escopo.filter(filtro_vinculos_empregaticios(vinculos))
     professores = list(
         professores_escopo.select_related("tipo_contrato").prefetch_related("unidades", "ocupacoes_diretivas", "readaptacoes", "excecoes_carga")
     )
     professores_escopo_ids = {professor.pk for professor in professores}
-    professor_ids_filtrados = professor_ids & professores_escopo_ids if vinculo else professor_ids
+    professor_ids_filtrados = professor_ids & professores_escopo_ids if vinculos else professor_ids
 
     rat_aprovados_qs = (
         ExcecaoCargaUnidade.objects.filter(
@@ -139,10 +157,10 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
         .prefetch_related("professor__unidades", "professor__ocupacoes_diretivas", "professor__readaptacoes", "professor__excecoes_carga")
         .order_by("professor__rh_nome", "-data_inicio")
     )
-    if unidade_id:
-        rat_aprovados_qs = rat_aprovados_qs.filter(unidade_id=unidade_id)
-    if vinculo in dict(Professor.VinculoEmpregaticioChoices.choices):
-        rat_aprovados_qs = rat_aprovados_qs.filter(filtro_vinculo_empregaticio(vinculo, "professor__"))
+    if unidade_ids:
+        rat_aprovados_qs = rat_aprovados_qs.filter(unidade_id__in=unidade_ids)
+    if vinculos:
+        rat_aprovados_qs = rat_aprovados_qs.filter(filtro_vinculos_empregaticios(vinculos, "professor__"))
 
     rat_por_professor = defaultdict(list)
     professores_rat_por_id = {}
@@ -227,10 +245,10 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
 
     filtro_vigente = Q(data_inicio__lte=hoje) & (Q(data_fim__isnull=True) | Q(data_fim__gte=hoje))
     ocupacoes = OcupacaoEquipeDiretiva.objects.filter(OcupacaoEquipeDiretiva.filtro_vigente(hoje))
-    if unidade_id:
-        ocupacoes = ocupacoes.filter(unidade_id=unidade_id)
-    if vinculo in dict(Professor.VinculoEmpregaticioChoices.choices):
-        ocupacoes = ocupacoes.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
+    if unidade_ids:
+        ocupacoes = ocupacoes.filter(unidade_id__in=unidade_ids)
+    if vinculos:
+        ocupacoes = ocupacoes.filter(filtro_vinculos_empregaticios(vinculos, 'professor__'))
 
     ocupacoes_em_sala = list(
         ocupacoes.filter(professor_id__in=professor_ids_filtrados).select_related("professor", "cargo", "unidade")
@@ -289,14 +307,14 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
     )
 
     limites = LimiteCargaUnidade.objects.filter(filtro_vigente).select_related("unidade")
-    if unidade_id:
-        limites = limites.filter(unidade_id=unidade_id)
+    if unidade_ids:
+        limites = limites.filter(unidade_id__in=unidade_ids)
     excecoes = ExcecaoCargaUnidade.objects.filter(
         status=ExcecaoCargaUnidade.StatusChoices.APROVADA,
         data_inicio__lte=hoje,
     ).filter(Q(data_fim__isnull=True) | Q(data_fim__gte=hoje))
-    if unidade_id:
-        excecoes = excecoes.filter(unidade_id=unidade_id)
+    if unidade_ids:
+        excecoes = excecoes.filter(unidade_id__in=unidade_ids)
     adicionais = defaultdict(Decimal)
     for unidade, horas in excecoes.values_list("unidade_id", "horas_adicionais"):
         adicionais[unidade] += _decimal(horas)
@@ -323,16 +341,16 @@ def obter_resumo_prioridade1(*, unidade_id=None, semestre=None, curso_id=None, t
     excecoes_pendentes = ExcecaoCargaUnidade.objects.filter(
         status=ExcecaoCargaUnidade.StatusChoices.PENDENTE
     )
-    if unidade_id:
-        solicitacoes_pendentes = solicitacoes_pendentes.filter(unidade_solicitante_id=unidade_id)
-        excecoes_pendentes = excecoes_pendentes.filter(unidade_id=unidade_id)
-    if vinculo in dict(Professor.VinculoEmpregaticioChoices.choices):
-        solicitacoes_pendentes = solicitacoes_pendentes.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
-        excecoes_pendentes = excecoes_pendentes.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
+    if unidade_ids:
+        solicitacoes_pendentes = solicitacoes_pendentes.filter(unidade_solicitante_id__in=unidade_ids)
+        excecoes_pendentes = excecoes_pendentes.filter(unidade_id__in=unidade_ids)
+    if vinculos:
+        solicitacoes_pendentes = solicitacoes_pendentes.filter(filtro_vinculos_empregaticios(vinculos, 'professor__'))
+        excecoes_pendentes = excecoes_pendentes.filter(filtro_vinculos_empregaticios(vinculos, 'professor__'))
 
     unidades_escopo = Unidade.objects.filter(status=True)
-    if unidade_id:
-        unidades_escopo = unidades_escopo.filter(pk=unidade_id)
+    if unidade_ids:
+        unidades_escopo = unidades_escopo.filter(pk__in=unidade_ids)
 
     return {
         "semestre": semestre,

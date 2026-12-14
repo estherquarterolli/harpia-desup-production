@@ -1084,7 +1084,7 @@ class JornadaDashboardsTests(BaseE2ETestCase):
         self.assertEqual(resposta.context['total_professores_visao'], 1)
         self.assertContains(resposta, 'Esther Quarterolli Dos Santos')
         self.assertNotContains(resposta, 'Bruno Pendente')
-        self.assertContains(resposta, '<option value="EFETIVO" selected>', html=False)
+        self.assertContains(resposta, 'value="EFETIVO" checked', html=False)
 
         resposta = self.client.get(reverse('dashboard_desup'), {'unidade_id': self.unidade_ruim.pk})
         self.assertEqual(resposta.context['total_professores_visao'], 1)

@@ -11,11 +11,11 @@
     <form id="alertaFiltros" method="get" class="grid w-full grid-cols-1 gap-3 rounded-2xl border border-white bg-white/80 p-4 shadow-[0_8px_30px_rgba(2,92,159,0.08)] sm:grid-cols-2 lg:grid-cols-5 lg:gap-0 lg:divide-x lg:divide-slate-100 lg:p-3">
       <div class="lg:px-4">
         <label for="alerta-unidade" class="mb-1.5 flex items-center gap-2 text-sm font-bold text-slate-600"><i class="ph ph-buildings text-lg text-[#025c9f]" aria-hidden="true"></i>Unidade</label>
-        <select id="alerta-unidade" name="unidade_id" onchange="this.form.submit()" class="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm font-semibold text-slate-700"><option value="">Todas as unidades</option>{% for unidade in unidades %}<option value="{{ unidade.pk }}" {% if filtro_unidade == unidade.pk|stringformat:'s' %}selected{% endif %}>{{ unidade.sigla }} - {{ unidade.nome }}</option>{% endfor %}</select>
+        {% filtro_multiplo 'unidade_id' unidades vazio='Todas as unidades' formato='sigla_nome' classe='min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm font-semibold text-slate-700' auto=True id_campo='alerta-unidade' rotulo_acessivel='Unidade' %}
       </div>
       <div class="lg:px-4">
         <label for="alerta-curso" class="mb-1.5 flex items-center gap-2 text-sm font-bold text-slate-600"><i class="ph ph-graduation-cap text-lg text-[#025c9f]" aria-hidden="true"></i>Curso</label>
-        <select id="alerta-curso" name="curso_id" onchange="this.form.submit()" class="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm font-semibold text-slate-700"><option value="">Todos os cursos</option>{% for curso in cursos %}<option value="{{ curso.pk }}" {% if filtro_curso == curso.pk|stringformat:'s' %}selected{% endif %}>{{ curso.sigla }} - {{ curso.nome }}</option>{% endfor %}</select>
+        {% filtro_multiplo 'curso_id' cursos vazio='Todos os cursos' formato='sigla_nome' classe='min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm font-semibold text-slate-700' auto=True id_campo='alerta-curso' rotulo_acessivel='Curso' %}
       </div>
       <div class="lg:px-4">
         <label for="alerta-semestre" class="mb-1.5 flex items-center gap-2 text-sm font-bold text-slate-600"><i class="ph ph-calendar-blank text-lg text-[#025c9f]" aria-hidden="true"></i>Ano</label>
@@ -23,11 +23,11 @@
       </div>
       <div class="lg:px-4">
         <label for="alerta-turno" class="mb-1.5 flex items-center gap-2 text-sm font-bold text-slate-600"><i class="ph ph-sun text-lg text-[#025c9f]" aria-hidden="true"></i>Turno</label>
-        <select id="alerta-turno" name="turno" onchange="this.form.submit()" class="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm font-semibold text-slate-700"><option value="">Todos os turnos</option><option value="M" {% if request.GET.turno == 'M' %}selected{% endif %}>Manhã</option><option value="T" {% if request.GET.turno == 'T' %}selected{% endif %}>Tarde</option><option value="N" {% if request.GET.turno == 'N' %}selected{% endif %}>Noite</option></select>
+        {% filtro_multiplo 'turno' opcoes_turno vazio='Todos os turnos' classe='min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm font-semibold text-slate-700' auto=True id_campo='alerta-turno' rotulo_acessivel='Turno' %}
       </div>
       <div class="lg:px-4">
         <label for="alerta-vinculo" class="mb-1.5 flex items-center gap-2 text-sm font-bold text-slate-600"><i class="ph ph-identification-card text-lg text-[#025c9f]" aria-hidden="true"></i>Vínculo empregatício</label>
-        <select id="alerta-vinculo" name="vinculo" onchange="this.form.submit()" class="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm font-semibold text-slate-700"><option value="">Todos os vínculos</option>{% for valor, rotulo in vinculos_empregaticios %}<option value="{{ valor }}" {% if filtro_vinculo == valor %}selected{% endif %}>{{ rotulo }}</option>{% endfor %}</select>
+        {% filtro_multiplo 'vinculo' vinculos_empregaticios vazio='Todos os vínculos' classe='min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm font-semibold text-slate-700' auto=True id_campo='alerta-vinculo' rotulo_acessivel='Vínculo empregatício' %}
       </div>
       <noscript><button class="min-h-11 rounded-xl bg-slate-800 px-4 text-sm font-black text-white sm:col-span-2 lg:col-span-5">Filtrar</button></noscript>
       {% if filtros_persistentes.ativos %}
@@ -134,7 +134,7 @@
 <div id="modalPontoDiretivos" class="modal-p1 hidden fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="modalPontoDiretivosTitulo">
   <div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
     <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-6 py-4">
-      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-violet-100 text-violet-700" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalPontoDiretivosTitulo" class="text-base font-black text-[#0b2a5b]">Equipe diretiva dando aula</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · unidade filtrada{% else %} · todas as unidades{% endif %} · {{ resumo_p1.diretivos_em_sala }} professor(es)</p></div></div>
+      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-violet-100 text-violet-700" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalPontoDiretivosTitulo" class="text-base font-black text-[#0b2a5b]">Equipe diretiva dando aula</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · {% if filtro_unidade|length > 1 %}unidades filtradas{% else %}unidade filtrada{% endif %}{% else %} · todas as unidades{% endif %} · {{ resumo_p1.diretivos_em_sala }} professor(es)</p></div></div>
       <button type="button" onclick="fecharModal('modalPontoDiretivos')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
     </div>
     <div class="overflow-y-auto px-6 py-5 text-sm">
@@ -154,7 +154,7 @@
 <div id="modalPontoMultiplosCargos" class="modal-p1 hidden fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="modalPontoMultiplosCargosTitulo">
   <div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
     <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-6 py-4">
-      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-violet-100 text-violet-700" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalPontoMultiplosCargosTitulo" class="text-base font-black text-[#0b2a5b]">Professores em mais de um cargo diretivo</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · unidade filtrada{% else %} · todas as unidades{% endif %} · {{ resumo_p1.diretivos_multiplos_cargos }} professor(es)</p></div></div>
+      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-violet-100 text-violet-700" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalPontoMultiplosCargosTitulo" class="text-base font-black text-[#0b2a5b]">Professores em mais de um cargo diretivo</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · {% if filtro_unidade|length > 1 %}unidades filtradas{% else %}unidade filtrada{% endif %}{% else %} · todas as unidades{% endif %} · {{ resumo_p1.diretivos_multiplos_cargos }} professor(es)</p></div></div>
       <button type="button" onclick="fecharModal('modalPontoMultiplosCargos')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
     </div>
     <div class="overflow-y-auto px-6 py-5 text-sm">
@@ -174,7 +174,7 @@
 <div id="modalPontoMedio" class="modal-p1 hidden fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="modalPontoMedioTitulo">
   <div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
     <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-6 py-4">
-      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-amber-100 text-amber-700" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalPontoMedioTitulo" class="text-base font-black text-[#0b2a5b]">Professores do Ensino Médio no Superior</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · unidade filtrada{% else %} · todas as unidades{% endif %} · {{ resumo_p1.ensino_medio_superior }} professor(es)</p></div></div>
+      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-amber-100 text-amber-700" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalPontoMedioTitulo" class="text-base font-black text-[#0b2a5b]">Professores do Ensino Médio no Superior</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · {% if filtro_unidade|length > 1 %}unidades filtradas{% else %}unidade filtrada{% endif %}{% else %} · todas as unidades{% endif %} · {{ resumo_p1.ensino_medio_superior }} professor(es)</p></div></div>
       <button type="button" onclick="fecharModal('modalPontoMedio')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
     </div>
     <div class="overflow-y-auto px-6 py-5 text-sm">
@@ -195,7 +195,7 @@
 <div id="modalDetalheDisciplinas" class="modal-p1 hidden fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="modalDetalheDisciplinasTitulo">
   <div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
     <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-6 py-4">
-      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-blue-100 text-blue-600" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalDetalheDisciplinasTitulo" class="text-base font-black text-[#0b2a5b]">Disciplinas sem professor alocado</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · unidade filtrada{% else %} · todas as unidades{% endif %}</p></div></div>
+      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-blue-100 text-blue-600" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalDetalheDisciplinasTitulo" class="text-base font-black text-[#0b2a5b]">Disciplinas sem professor alocado</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · {% if filtro_unidade|length > 1 %}unidades filtradas{% else %}unidade filtrada{% endif %}{% else %} · todas as unidades{% endif %}</p></div></div>
       <button type="button" onclick="fecharModal('modalDetalheDisciplinas')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
     </div>
     <div class="space-y-4 overflow-y-auto px-6 py-5 text-sm text-slate-600">
@@ -219,7 +219,7 @@
 <div id="modalDetalheSobra" class="modal-p1 hidden fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="modalDetalheSobraTitulo">
   <div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
     <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-6 py-4">
-      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-100 text-emerald-700" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalDetalheSobraTitulo" class="text-base font-black text-[#0b2a5b]">Professores com horas livres</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · unidade filtrada{% else %} · todas as unidades{% endif %}</p></div></div>
+      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-100 text-emerald-700" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalDetalheSobraTitulo" class="text-base font-black text-[#0b2a5b]">Professores com horas livres</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · {% if filtro_unidade|length > 1 %}unidades filtradas{% else %}unidade filtrada{% endif %}{% else %} · todas as unidades{% endif %}</p></div></div>
       <button type="button" onclick="fecharModal('modalDetalheSobra')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
     </div>
     <div class="space-y-4 overflow-y-auto px-6 py-5 text-sm text-slate-600">
@@ -243,7 +243,7 @@
 <div id="modalDetalheLimite" class="modal-p1 hidden fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="modalDetalheLimiteTitulo">
   <div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
     <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-6 py-4">
-      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-amber-100 text-amber-600" aria-hidden="true"><i class="ph ph-seal-check text-2xl"></i></span><div><h3 id="modalDetalheLimiteTitulo" class="text-base font-black text-[#0b2a5b]">Professores em RAT</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · unidade filtrada{% else %} · todas as unidades{% endif %}</p></div></div>
+      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-amber-100 text-amber-600" aria-hidden="true"><i class="ph ph-seal-check text-2xl"></i></span><div><h3 id="modalDetalheLimiteTitulo" class="text-base font-black text-[#0b2a5b]">Professores em RAT</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · {% if filtro_unidade|length > 1 %}unidades filtradas{% else %}unidade filtrada{% endif %}{% else %} · todas as unidades{% endif %}</p></div></div>
       <button type="button" onclick="fecharModal('modalDetalheLimite')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
     </div>
     <div class="space-y-4 overflow-y-auto px-6 py-5 text-sm text-slate-600">
@@ -267,7 +267,7 @@
 <div id="modalDetalheAcima" class="modal-p1 hidden fixed inset-0 z-[140] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="modalDetalheAcimaTitulo">
   <div class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
     <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-6 py-4">
-      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-red-100 text-red-600" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalDetalheAcimaTitulo" class="text-base font-black text-[#0b2a5b]">Professores acima do limite</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · unidade filtrada{% else %} · todas as unidades{% endif %}</p></div></div>
+      <div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-full bg-red-100 text-red-600" aria-hidden="true"><i class="ph ph-info text-2xl"></i></span><div><h3 id="modalDetalheAcimaTitulo" class="text-base font-black text-[#0b2a5b]">Professores acima do limite</h3><p class="text-xs text-slate-500">Semestre {{ resumo_p1.semestre }}{% if filtro_unidade %} · {% if filtro_unidade|length > 1 %}unidades filtradas{% else %}unidade filtrada{% endif %}{% else %} · todas as unidades{% endif %}</p></div></div>
       <button type="button" onclick="fecharModal('modalDetalheAcima')" aria-label="Fechar" class="text-slate-400 hover:text-slate-600"><i class="ph ph-x text-xl" aria-hidden="true"></i></button>
     </div>
     <div class="space-y-4 overflow-y-auto px-6 py-5 text-sm text-slate-600">

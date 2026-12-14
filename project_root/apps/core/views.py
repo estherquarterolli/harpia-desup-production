@@ -13,6 +13,7 @@ from django.views.generic import FormView, TemplateView
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from apps.accounts.mixins import PerfilRequiredMixin
+from apps.core.filtros_multiplos import valor_unico, valores_filtro
 
 logger = logging.getLogger(__name__)
 
@@ -166,15 +167,15 @@ class DashboardDesupView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
             'unidades', 'ocupacoes_diretivas', 'readaptacoes', 'excecoes_carga',
         ).order_by('rh_nome', 'pk')
         q = self.request.GET.get('q', '').strip()
-        unidade_id = self.request.GET.get('unidade_id', '')
-        if unidade_id.isdigit():
+        unidade_ids = valores_filtro(self.request, 'unidade_id', numerico=True)
+        if unidade_ids:
             professores_qs = professores_qs.filter(
-                Q(unidades__id=unidade_id) | Q(unidade_principal_id=unidade_id)
+                Q(unidades__id__in=unidade_ids) | Q(unidade_principal_id__in=unidade_ids)
             ).distinct()
-        vinculo = self.request.GET.get('vinculo', '')
-        vinculos_validos = dict(Professor.VinculoEmpregaticioChoices.choices)
-        if vinculo in vinculos_validos:
-            professores_qs = professores_qs.filter(filtro_vinculo_empregaticio(vinculo))
+        vinculos = valores_filtro(self.request, 'vinculo')
+        if vinculos:
+            from apps.professors.models import filtro_vinculos_empregaticios
+            professores_qs = professores_qs.filter(filtro_vinculos_empregaticios(vinculos))
         if q:
             from apps.core.busca import filtrar_contem
             professores_qs = filtrar_contem(
@@ -198,8 +199,8 @@ class DashboardDesupView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
             'is_paginated': page_obj.has_other_pages(),
             'querystring': params.urlencode(),
             'filtro_q': q,
-            'filtro_unidade_dashboard': unidade_id,
-            'filtro_vinculo_dashboard': vinculo,
+            'filtro_unidade_dashboard': unidade_ids,
+            'filtro_vinculo_dashboard': vinculos,
             'vinculos_empregaticios': Professor.VinculoEmpregaticioChoices.choices,
             'visao_desup': True,
         })
@@ -272,14 +273,15 @@ class DashboardProfessoresPartialView(LoginRequiredMixin, PerfilRequiredMixin, T
         ).order_by('rh_nome')
 
         q = self.request.GET.get('q', '')
-        unidade_id = self.request.GET.get('unidade_id')
-        if unidade_id and unidade_id.isdigit():
+        unidade_ids = valores_filtro(self.request, 'unidade_id', numerico=True)
+        if unidade_ids:
             qs = qs.filter(
-                Q(unidades__id=unidade_id) | Q(unidade_principal_id=unidade_id)
+                Q(unidades__id__in=unidade_ids) | Q(unidade_principal_id__in=unidade_ids)
             ).distinct()
-        vinculo = self.request.GET.get('vinculo', '')
-        if vinculo in dict(Professor.VinculoEmpregaticioChoices.choices):
-            qs = qs.filter(filtro_vinculo_empregaticio(vinculo))
+        vinculos = valores_filtro(self.request, 'vinculo')
+        if vinculos:
+            from apps.professors.models import filtro_vinculos_empregaticios
+            qs = qs.filter(filtro_vinculos_empregaticios(vinculos))
         turno = self.request.GET.get('turno')
         if turno:
             qs = qs.filter(disponibilidades__turno=turno).distinct()
@@ -382,11 +384,9 @@ class UnidadeListView(UnidadeBaseView, ListView):
         qs = Unidade.objects.annotate(
             qtd_cursos=Count('course_units', filter=Q(course_units__ativo=True), distinct=True)
         ).order_by('nome')
-        status = self.request.GET.get('status', '')
-        if status == 'ativa':
-            qs = qs.filter(status=True)
-        elif status == 'inativa':
-            qs = qs.filter(status=False)
+        situacoes = valores_filtro(self.request, 'status', validos={'ativa', 'inativa'})
+        if len(situacoes) == 1:
+            qs = qs.filter(status=(situacoes[0] == 'ativa'))
         return filtrar_contem(qs, self.request.GET.get('q', '').strip(), ['nome', 'sigla'])
 
     def get_context_data(self, **kwargs):
@@ -405,7 +405,8 @@ class UnidadeListView(UnidadeBaseView, ListView):
             {'rotulo': 'Cursos ativos', 'valor': CourseUnit.objects.filter(ativo=True).count(), 'tom': 'cinza', 'icone': 'ph-graduation-cap'},
         ]
         ctx['filtro_q'] = self.request.GET.get('q', '').strip()
-        ctx['filtro_status'] = self.request.GET.get('status', '')
+        ctx['filtro_status'] = valores_filtro(self.request, 'status')
+        ctx['opcoes_situacao'] = [('ativa', 'Ativas'), ('inativa', 'Inativas')]
         params = self.request.GET.copy()
         params.pop('page', None)
         ctx['querystring'] = params.urlencode()
@@ -808,16 +809,17 @@ class JanelaEntregaListView(JanelaEntregaBaseView, ListView):
                 q,
                 ['semestre', 'status', 'unidade__nome', 'unidade__sigla'],
             )
-        status = self.request.GET.get('status')
+        status = valores_filtro(self.request, 'status')
         if status:
-            qs = qs.filter(status=status)
-        unidade_id = self.request.GET.get('unidade_id')
-        if unidade_id:
-            if unidade_id == 'global':
+            qs = qs.filter(status__in=status)
+        unidades = valores_filtro(self.request, 'unidade_id')
+        unidade_ids = [u for u in unidades if u.isdigit()]
+        if unidades:
+            if unidade_ids:
+                # Inclui janelas das unidades marcadas E janelas globais (todas as unidades)
+                qs = qs.filter(Q(unidade_id__in=unidade_ids) | Q(unidade__isnull=True))
+            elif 'global' in unidades:
                 qs = qs.filter(unidade__isnull=True)
-            else:
-                # Inclui janelas da unidade E janelas globais (todas as unidades)
-                qs = qs.filter(Q(unidade_id=unidade_id) | Q(unidade__isnull=True))
         return qs
 
     def get_context_data(self, **kwargs):
@@ -826,8 +828,8 @@ class JanelaEntregaListView(JanelaEntregaBaseView, ListView):
         ctx['status_choices'] = JanelaEntrega.StatusChoices.choices
         ctx['unidades'] = Unidade.objects.filter(status=True).order_by('nome')
         ctx['filtro_q'] = self.request.GET.get('q', '')
-        ctx['filtro_status'] = self.request.GET.get('status', '')
-        ctx['filtro_unidade'] = self.request.GET.get('unidade_id', '')
+        ctx['filtro_status'] = valores_filtro(self.request, 'status')
+        ctx['filtro_unidade'] = valores_filtro(self.request, 'unidade_id')
         ctx['selected_status'] = ctx['filtro_status']
         ctx['selected_unidade_id'] = ctx['filtro_unidade']
         params = self.request.GET.copy()
@@ -1448,13 +1450,18 @@ class SolicitacaoProfessorExternoDesupView(DesupPrioridade1Mixin, TemplateView):
     def get_context_data(self, **kwargs):
         from django.core.paginator import Paginator
         from .models import ExcecaoCargaUnidade, SolicitacaoProfessorExterno, Unidade
-        from apps.professors.models import Professor, filtro_vinculo_empregaticio
+        from apps.professors.models import Professor, filtro_vinculos_empregaticios
 
         ctx = super().get_context_data(**kwargs)
-        status = self.request.GET.get('status', SolicitacaoProfessorExterno.StatusChoices.PENDENTE)
-        unidade_id = self.request.GET.get('unidade_id', '')
-        tipo = self.request.GET.get('tipo', '')
-        vinculo = self.request.GET.get('vinculo', '')
+        Tipos = SolicitacaoProfessorExterno.TipoChoices
+        # Sem o parâmetro na URL, a tela abre nas pendentes (comportamento de sempre).
+        if 'status' in self.request.GET:
+            status = valores_filtro(self.request, 'status', validos=set(SolicitacaoProfessorExterno.StatusChoices.values))
+        else:
+            status = [SolicitacaoProfessorExterno.StatusChoices.PENDENTE]
+        unidade_ids = valores_filtro(self.request, 'unidade_id', numerico=True)
+        tipos = valores_filtro(self.request, 'tipo', validos={'RAT', 'OUTRAS', *Tipos.values})
+        vinculos = valores_filtro(self.request, 'vinculo')
 
         qs_externa = SolicitacaoProfessorExterno.objects.select_related(
             'professor', 'unidade_solicitante', 'unidade_origem', 'solicitado_por', 'decidido_por'
@@ -1463,24 +1470,24 @@ class SolicitacaoProfessorExternoDesupView(DesupPrioridade1Mixin, TemplateView):
             'professor', 'unidade', 'solicitado_por', 'decidido_por'
         )
 
-        if status in SolicitacaoProfessorExterno.StatusChoices.values:
-            qs_externa = qs_externa.filter(status=status)
-            qs_rat = qs_rat.filter(status=status)
+        if status:
+            qs_externa = qs_externa.filter(status__in=status)
+            qs_rat = qs_rat.filter(status__in=status)
 
-        if tipo == 'RAT':
-            qs_externa = qs_externa.none()
-        elif tipo == 'OUTRAS':
-            qs_rat = qs_rat.none()
-        elif tipo in SolicitacaoProfessorExterno.TipoChoices.values:
-            qs_externa = qs_externa.filter(tipo=tipo)
-            qs_rat = qs_rat.none()
+        # Tipos marcados (1 ou mais): RAT, "outras" (cessão + cadastro) ou um tipo específico.
+        if tipos:
+            if 'RAT' not in tipos:
+                qs_rat = qs_rat.none()
+            if 'OUTRAS' not in tipos:
+                tipos_externa = [t for t in tipos if t in Tipos.values]
+                qs_externa = qs_externa.filter(tipo__in=tipos_externa) if tipos_externa else qs_externa.none()
 
-        if unidade_id.isdigit():
-            qs_externa = qs_externa.filter(unidade_solicitante_id=unidade_id)
-            qs_rat = qs_rat.filter(unidade_id=unidade_id)
-        if vinculo in dict(Professor.VinculoEmpregaticioChoices.choices):
-            qs_externa = qs_externa.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
-            qs_rat = qs_rat.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
+        if unidade_ids:
+            qs_externa = qs_externa.filter(unidade_solicitante_id__in=unidade_ids)
+            qs_rat = qs_rat.filter(unidade_id__in=unidade_ids)
+        if vinculos:
+            qs_externa = qs_externa.filter(filtro_vinculos_empregaticios(vinculos, 'professor__'))
+            qs_rat = qs_rat.filter(filtro_vinculos_empregaticios(vinculos, 'professor__'))
 
         solicitacoes_externas = list(qs_externa)
         ids_funcionais_cadastro = {
@@ -1589,12 +1596,18 @@ class SolicitacaoProfessorExternoDesupView(DesupPrioridade1Mixin, TemplateView):
             'status_choices': SolicitacaoProfessorExterno.StatusChoices.choices,
             'tipo_choices': tipo_choices,
             'filtro_status': status,
-            'filtro_tipo': tipo,
-            'filtro_unidade': unidade_id,
+            'filtro_tipo': tipos,
+            'filtro_unidade': unidade_ids,
             'vinculos_empregaticios': Professor.VinculoEmpregaticioChoices.choices,
-            'filtro_vinculo': vinculo,
+            'filtro_vinculo': vinculos,
+            'querystring': self._querystring_sem_pagina(),
         })
         return ctx
+
+    def _querystring_sem_pagina(self):
+        params = self.request.GET.copy()
+        params.pop('page', None)
+        return params.urlencode()
 
 
 class SolicitacaoProfessorExternoDecidirView(DesupPrioridade1Mixin, View):
@@ -1683,35 +1696,34 @@ class AlertasCargaDesupView(DesupPrioridade1Mixin, TemplateView):
         from .models import ReadaptacaoProfessor, Unidade
         from .forms import ReadaptacaoProfessorEdicaoForm, ReadaptacaoProfessorForm
         from .priority1 import obter_resumo_prioridade1
-        from apps.professors.models import Professor, filtro_vinculo_empregaticio
+        from apps.professors.models import Professor, filtro_vinculos_empregaticios
 
         ctx = super().get_context_data(**kwargs)
         hoje = timezone.localdate()
-        unidade_id = self.request.GET.get('unidade_id', '')
-        vinculo = self.request.GET.get('vinculo', '')
-        if vinculo not in dict(Professor.VinculoEmpregaticioChoices.choices):
-            vinculo = ''
-        curso_id = self.request.GET.get('curso_id', '')
-        curso_id = curso_id if curso_id.isdigit() else ''
+        unidade_ids = valores_filtro(self.request, 'unidade_id', numerico=True)
+        vinculos = valores_filtro(
+            self.request, 'vinculo', validos=set(dict(Professor.VinculoEmpregaticioChoices.choices))
+        )
+        curso_ids = valores_filtro(self.request, 'curso_id', numerico=True)
         from apps.courses.models import Course
         cursos_filtro = Course.objects.order_by('sigla')
-        if unidade_id.isdigit():
-            cursos_filtro = cursos_filtro.filter(course_units__unidade_id=unidade_id).distinct()
+        if unidade_ids:
+            cursos_filtro = cursos_filtro.filter(course_units__unidade_id__in=unidade_ids).distinct()
         resumo = obter_resumo_prioridade1(
-            unidade_id=unidade_id if unidade_id.isdigit() else None,
+            unidade_id=unidade_ids,
             semestre=self.request.GET.get('semestre') or None,
-            curso_id=curso_id or None,
-            turno=self.request.GET.get('turno') or None,
-            status=self.request.GET.get('status') or None,
-            vinculo=vinculo or None,
+            curso_id=curso_ids,
+            turno=valores_filtro(self.request, 'turno', validos={'M', 'T', 'N'}),
+            status=valores_filtro(self.request, 'status'),
+            vinculo=vinculos,
         )
         readaptacoes = ReadaptacaoProfessor.objects.select_related('professor').order_by('-data_inicio')
-        if unidade_id.isdigit():
+        if unidade_ids:
             readaptacoes = readaptacoes.filter(
-                Q(professor__unidades__id=unidade_id) | Q(professor__unidade_principal_id=unidade_id)
+                Q(professor__unidades__id__in=unidade_ids) | Q(professor__unidade_principal_id__in=unidade_ids)
             ).distinct()
-        if vinculo:
-            readaptacoes = readaptacoes.filter(filtro_vinculo_empregaticio(vinculo, 'professor__'))
+        if vinculos:
+            readaptacoes = readaptacoes.filter(filtro_vinculos_empregaticios(vinculos, 'professor__'))
         readaptacoes = list(readaptacoes[:100])
         ctx.update({
             'resumo_p1': resumo,
@@ -1728,10 +1740,11 @@ class AlertasCargaDesupView(DesupPrioridade1Mixin, TemplateView):
             'readaptacoes': readaptacoes,
             'unidades': Unidade.objects.filter(status=True).order_by('nome'),
             'cursos': cursos_filtro,
-            'filtro_unidade': unidade_id,
-            'filtro_vinculo': vinculo,
+            'filtro_unidade': unidade_ids,
+            'filtro_vinculo': vinculos,
             'vinculos_empregaticios': Professor.VinculoEmpregaticioChoices.choices,
-            'filtro_curso': curso_id,
+            'filtro_curso': curso_ids,
+            'opcoes_turno': [('M', 'Manhã'), ('T', 'Tarde'), ('N', 'Noite')],
             'hoje': hoje,
         })
         return ctx

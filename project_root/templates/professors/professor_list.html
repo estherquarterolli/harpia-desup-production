@@ -40,13 +40,7 @@
       {% if is_desup %}
       <div>
         <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Unidade</label>
-        <select name="unidade_id" onchange="this.form.submit()"
-          class="w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition">
-          <option value="">Todas as Unidades</option>
-          {% for u in unidades %}
-          <option value="{{ u.id }}" {% if unidade_atual and unidade_atual.id == u.id %}selected{% endif %}>{{ u.sigla }} — {{ u.nome }}</option>
-          {% endfor %}
-        </select>
+        {% filtro_multiplo 'unidade_id' unidades vazio='Todas as Unidades' formato='sigla_nome' classe='w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition' auto=True %}
       </div>
       {% elif unidade_atual %}
       <div>
@@ -61,36 +55,18 @@
       {% if is_desup %}
       <div>
         <label for="filtro-vinculo" class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Vínculo empregatício</label>
-        <select id="filtro-vinculo" name="vinculo" onchange="this.form.submit()"
-          class="w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition">
-          <option value="">Todos os vínculos</option>
-          {% for valor, rotulo in vinculos_empregaticios %}
-          <option value="{{ valor }}" {% if vinculo_atual == valor %}selected{% endif %}>{{ rotulo }}</option>
-          {% endfor %}
-        </select>
+        {% filtro_multiplo 'vinculo' vinculos_empregaticios vazio='Todos os vínculos' classe='w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition' auto=True id_campo='filtro-vinculo' %}
       </div>
       {% endif %}
 
       <div>
         <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Carga horária (CH)</label>
-        <select name="ch" onchange="this.form.submit()"
-          class="w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition">
-          <option value="">Todas</option>
-          {% for carga in cargas_horarias %}
-          <option value="{{ carga }}" {% if ch_atual == carga|stringformat:'s' %}selected{% endif %}>{{ carga }}h</option>
-          {% endfor %}
-        </select>
+        {% filtro_multiplo 'ch' opcoes_ch vazio='Todas' classe='w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition' auto=True %}
       </div>
 
       <div>
         <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Cargo</label>
-        <select name="cargo" onchange="this.form.submit()"
-          class="w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition">
-          <option value="">Todos</option>
-          {% for valor, rotulo in cargos %}
-          <option value="{{ valor }}" {% if cargo_atual == valor %}selected{% endif %}>{{ rotulo }}</option>
-          {% endfor %}
-        </select>
+        {% filtro_multiplo 'cargo' cargos vazio='Todos' classe='w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition' auto=True %}
       </div>
 
       <div class="filter-wide">

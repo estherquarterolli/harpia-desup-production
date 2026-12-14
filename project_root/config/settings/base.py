@@ -78,7 +78,7 @@ TEMPLATES = [
         "DIRS": [BASE_DIR / "templates"],
         'APP_DIRS': True,
         'OPTIONS': {
-            'builtins': ['apps.core.templatetags.horas'],
+            'builtins': ['apps.core.templatetags.horas', 'apps.core.templatetags.filtros_multiplos'],
             'context_processors': [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
