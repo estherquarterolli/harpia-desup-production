@@ -774,7 +774,9 @@
                     var campos = (botao.dataset.campos || '').split(' ').filter(Boolean);
                     var ativo = campos.some(function (nome) {
                         return Array.prototype.some.call(form.elements, function (el) {
-                            return el.name === nome && el.type !== 'hidden' && String(el.value || '').trim() !== '';
+                            if (el.name !== nome || el.type === 'hidden') return false;
+                            if (el.type === 'checkbox' || el.type === 'radio') return el.checked;
+                            return String(el.value || '').trim() !== '';
                         });
                     });
                     if (ativo) botao.classList.remove('hidden');
@@ -783,6 +785,72 @@
             ['input', 'change', 'search'].forEach(function (evento) {
                 document.addEventListener(evento, function (e) {
                     if (e.target && e.target.form) atualizarBotaoLimpar(e.target.form);
+                });
+            });
+        })();
+    </script>
+    <script>
+        // Filtros de múltipla escolha (partials/_filtro_multiplo.html).
+        (function () {
+            function marcados(d) {
+                return Array.prototype.filter.call(
+                    d.querySelectorAll('input[type="checkbox"]'), function (c) { return c.checked; }
+                );
+            }
+            function estado(d) {
+                return marcados(d).map(function (c) { return c.value; }).join('|');
+            }
+            function atualizarResumo(d) {
+                var resumo = d.querySelector('[data-filtro-resumo]');
+                if (!resumo) return;
+                var lista = marcados(d);
+                if (!lista.length) resumo.textContent = d.dataset.vazio || 'Todos';
+                else if (lista.length === 1) resumo.textContent = lista[0].parentElement.textContent.trim();
+                else resumo.textContent = lista.length + ' selecionados';
+                resumo.classList.toggle('filtro-multiplo__resumo--ativo', lista.length > 0);
+            }
+            function fecharOutros(atual) {
+                document.querySelectorAll('[data-filtro-multiplo][open]').forEach(function (d) {
+                    if (d !== atual) d.open = false;
+                });
+            }
+            document.addEventListener('toggle', function (e) {
+                var d = e.target;
+                if (!d.matches || !d.matches('[data-filtro-multiplo]')) return;
+                if (d.open) {
+                    fecharOutros(d);
+                    d.dataset.estadoInicial = estado(d);
+                } else if (d.hasAttribute('data-auto-enviar') && d.dataset.estadoInicial !== estado(d)) {
+                    var form = d.closest('form');
+                    if (form) {
+                        if (form.requestSubmit) form.requestSubmit(); else form.submit();
+                    }
+                }
+            }, true);
+            document.addEventListener('change', function (e) {
+                var d = e.target.closest && e.target.closest('[data-filtro-multiplo]');
+                if (d) atualizarResumo(d);
+            });
+            document.addEventListener('click', function (e) {
+                var botao = e.target.closest && e.target.closest('[data-filtro-marcar]');
+                if (botao) {
+                    var d = botao.closest('[data-filtro-multiplo]');
+                    var marcar = botao.dataset.filtroMarcar === 'todos';
+                    d.querySelectorAll('input[type="checkbox"]').forEach(function (c) { c.checked = marcar; });
+                    d.querySelector('input[type="checkbox"]') &&
+                        d.querySelector('input[type="checkbox"]').dispatchEvent(new Event('change', { bubbles: true }));
+                    return;
+                }
+                document.querySelectorAll('[data-filtro-multiplo][open]').forEach(function (d) {
+                    if (!d.contains(e.target)) d.open = false;
+                });
+            });
+            document.addEventListener('keydown', function (e) {
+                if (e.key !== 'Escape') return;
+                document.querySelectorAll('[data-filtro-multiplo][open]').forEach(function (d) {
+                    d.open = false;
+                    var s = d.querySelector('summary');
+                    if (s) s.focus();
                 });
             });
         })();

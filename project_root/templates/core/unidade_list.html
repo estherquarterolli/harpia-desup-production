@@ -17,12 +17,7 @@
           <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true"></i>
           <input id="unidade-busca" type="search" name="q" value="{{ filtro_q }}" placeholder="Buscar unidade..." class="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-3 text-sm outline-none focus:border-[#025c9f] focus:bg-white">
         </div>
-        <label for="unidade-status" class="sr-only">Situação</label>
-        <select id="unidade-status" name="status" onchange="this.form.submit()" class="min-h-11 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm font-semibold text-slate-700 sm:w-44">
-          <option value="">Todas as situações</option>
-          <option value="ativa" {% if filtro_status == 'ativa' %}selected{% endif %}>Ativas</option>
-          <option value="inativa" {% if filtro_status == 'inativa' %}selected{% endif %}>Inativas</option>
-        </select>
+        {% filtro_multiplo 'status' opcoes_situacao vazio='Todas as situações' classe='min-h-11 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm font-semibold text-slate-700 sm:w-44' auto=True rotulo_acessivel='Situação' id_campo='unidade-status' %}
         <button type="submit" class="sr-only">Filtrar</button>
         {% include 'partials/_limpar_filtros.html' with classe="inline-flex min-h-11 items-center justify-center gap-1 rounded-xl border border-slate-200 px-4 text-sm font-bold text-slate-500 hover:bg-slate-50" rotulo="Limpar" %}
       </form>

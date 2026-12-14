@@ -265,6 +265,14 @@ class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView)
         context['matrizes_data'] = matrizes_data
         context['matriz_selecionada'] = matriz_selecionada
         context['periodos_disponiveis'] = periodos_disponiveis
+        context['opcoes_situacao_matriz'] = [
+            ('PREENCHIDO', 'Preenchidos de docentes'),
+            ('CARENCIA', 'Carência'),
+            ('CARGO_DIRETIVO', 'Cargo diretivo em sala'),
+            ('READAPTADO', 'Readaptado'),
+            ('NAO_OFERECIDO', 'Não oferecido'),
+            ('NAO_INFORMADO', 'Não informado'),
+        ]
         context['alocacao_curricular_preenchida'] = total_componentes > 0 and componentes_sem_docente == 0
         context['componentes_sem_docente'] = componentes_sem_docente
         context['outros_componentes_sem_docente'] = outros_componentes_sem_docente

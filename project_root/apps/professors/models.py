@@ -639,3 +639,14 @@ def filtro_vinculo_empregaticio(valor, prefixo=''):
     return models.Q(**{campo: valor}) | (
         models.Q(**{campo: ''}) & models.Q(**{categoria: categorias_legadas})
     )
+
+
+def filtro_vinculos_empregaticios(valores, prefixo=''):
+    """Igual a ``filtro_vinculo_empregaticio``, para vários vínculos marcados (OU)."""
+    condicao = models.Q()
+    algum = False
+    for valor in valores or []:
+        if valor in dict(Professor.VinculoEmpregaticioChoices.choices):
+            condicao |= filtro_vinculo_empregaticio(valor, prefixo)
+            algum = True
+    return condicao if algum else models.Q()

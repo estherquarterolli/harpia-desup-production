@@ -782,9 +782,9 @@ class FiltroStatusPendenciaTests(TestCase):
         self._professor("E")
         html = self._get().content.decode()
 
-        self.assertIn('<option value="sem_registro"', html)
+        self.assertIn('type="checkbox" name="status" value="sem_registro"', html)
         # O value antigo (com espaço e maiúscula) não pode voltar.
-        self.assertNotIn('<option value="Sem registro"', html)
+        self.assertNotIn('value="Sem registro"', html)
 
     def test_data_status_da_linha_usa_o_mesmo_token(self):
         """O data-status lido pelo filtro em JS usa o token canônico."""
@@ -795,11 +795,11 @@ class FiltroStatusPendenciaTests(TestCase):
         self.assertIn('data-justificativa="sem_registro"', html)
 
     def test_selected_do_option_bate_com_o_proprio_value(self):
-        """Antes, o option marcava selected por 'sem_registro' mas valia 'Sem registro'."""
+        """A opção marcada no filtro (checkbox) é exatamente o token filtrado."""
         self._professor("G")
         html = self._get(status="sem_registro").content.decode()
 
-        self.assertIn('<option value="sem_registro" selected', html)
+        self.assertIn('name="status" value="sem_registro" checked', html)
 
     # ── Demais opções continuam funcionando ─────────────────────────
     def test_demais_status_continuam_filtrando(self):

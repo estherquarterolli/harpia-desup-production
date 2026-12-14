@@ -13,17 +13,11 @@
                 {% if visao_desup %}
                 <div class="flex flex-col gap-1">
                     <label for="dashboard-unidade" class="text-[11px] font-bold text-slate-500">Unidade</label>
-                    <select id="dashboard-unidade" name="unidade_id" class="h-12 rounded-xl border bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-blue-400">
-                        <option value="">Todas as unidades</option>
-                        {% for unidade in unidades %}<option value="{{ unidade.pk }}" {% if filtro_unidade_dashboard == unidade.pk|stringformat:"s" %}selected{% endif %}>{{ unidade.sigla }}</option>{% endfor %}
-                    </select>
+                    {% filtro_multiplo 'unidade_id' unidades vazio='Todas as unidades' formato='sigla' classe='h-12 rounded-xl border bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-blue-400 min-w-48' id_campo='dashboard-unidade' rotulo_acessivel='Unidade' %}
                 </div>
                 <div class="flex flex-col gap-1">
                     <label for="dashboard-vinculo" class="text-[11px] font-bold text-slate-500">Vínculo empregatício</label>
-                    <select id="dashboard-vinculo" name="vinculo" class="h-12 rounded-xl border bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-blue-400">
-                        <option value="">Todos os vínculos</option>
-                        {% for valor, nome in vinculos_empregaticios %}<option value="{{ valor }}" {% if filtro_vinculo_dashboard == valor %}selected{% endif %}>{{ nome }}</option>{% endfor %}
-                    </select>
+                    {% filtro_multiplo 'vinculo' vinculos_empregaticios vazio='Todos os vínculos' classe='h-12 rounded-xl border bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-blue-400 min-w-48' id_campo='dashboard-vinculo' rotulo_acessivel='Vínculo empregatício' %}
                 </div>
                 {% endif %}
                 <button type="submit" class="h-12 rounded-xl bg-[#025c9f] px-4 text-sm font-bold text-white hover:bg-[#014c85]">Filtrar</button>

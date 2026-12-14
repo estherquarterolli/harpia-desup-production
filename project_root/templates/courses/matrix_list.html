@@ -10,7 +10,7 @@
   {% include 'partials/_kpi_cards.html' %}
 
   <form method="get" class="space-y-3" id="matrix-filter-form">
-    <details id="matrix-secondary-filters"{% if filtros_persistentes.ativos %} open{% endif %} class="group overflow-hidden rounded-xl border border-slate-100 bg-white shadow-sm">
+    <details id="matrix-secondary-filters"{% if filtros_persistentes.ativos %} open{% endif %} class="group rounded-xl border border-slate-100 bg-white shadow-sm">
       <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-black text-[#025c9f] sm:px-5">
         <span class="flex min-w-0 items-center gap-2">
           <i class="ph ph-funnel text-lg"></i>
@@ -36,63 +36,23 @@
         {% if is_desup %}
         <div class="flex-grow min-w-[160px]">
           <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Unidade</label>
-          <div class="relative">
-            <select name="unidade_id" id="id_unidade_select"
-              class="w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-white focus:border-[#025c9f] outline-none transition pr-10 appearance-none select-custom font-semibold text-[#025c9f]">
-              <option value="">Todas as Unidades</option>
-              {% for u in unidades %}
-              <option value="{{ u.id }}" {% if unidade_selecionada_id == u.id|stringformat:"s" %}selected{% endif %}>
-                {{ u.sigla }} — {{ u.nome }}
-              </option>
-              {% endfor %}
-            </select>
-            <i class="ph ph-caret-down absolute right-5 top-1/2 -translate-y-1/2 text-[#025c9f] pointer-events-none"></i>
-          </div>
+          {% filtro_multiplo 'unidade_id' unidades vazio='Todas as Unidades' formato='sigla_nome' classe='w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-white focus:border-[#025c9f] outline-none transition font-semibold text-[#025c9f]' %}
         </div>
         {% endif %}
 
         <div class="flex-grow min-w-[160px]">
           <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Curso</label>
-          <div class="relative">
-            <select name="curso_id" id="id_curso_select"
-              class="w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-white focus:border-[#025c9f] outline-none transition pr-10 appearance-none select-custom font-semibold text-[#025c9f]">
-              <option value="">Todos os Cursos</option>
-              {% for c in cursos %}
-              <option value="{{ c.id }}" {% if request.GET.curso_id == c.id|stringformat:"s" %}selected{% endif %}>
-                {{ c.sigla }} — {{ c.nome }}
-              </option>
-              {% endfor %}
-            </select>
-            <i class="ph ph-caret-down absolute right-5 top-1/2 -translate-y-1/2 text-[#025c9f] pointer-events-none"></i>
-          </div>
+          {% filtro_multiplo 'curso_id' cursos vazio='Todos os Cursos' formato='sigla_nome' classe='w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-white focus:border-[#025c9f] outline-none transition font-semibold text-[#025c9f]' %}
         </div>
 
         <div class="flex-grow min-w-[160px]">
           <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Status</label>
-          <div class="relative">
-            <select name="status"
-              class="w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-white focus:border-[#025c9f] outline-none transition pr-10 appearance-none select-custom font-semibold text-[#025c9f]">
-              <option value="">Todos os Status</option>
-              <option value="vigente" {% if request.GET.status == 'vigente' %}selected{% endif %}>Vigentes</option>
-              <option value="rascunho" {% if request.GET.status == 'rascunho' %}selected{% endif %}>Rascunhos</option>
-              <option value="historico" {% if request.GET.status == 'historico' %}selected{% endif %}>Histórico (Anteriores)</option>
-            </select>
-            <i class="ph ph-caret-down absolute right-5 top-1/2 -translate-y-1/2 text-[#025c9f] pointer-events-none"></i>
-          </div>
+          {% filtro_multiplo 'status' opcoes_status_matriz vazio='Todos os Status' classe='w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-white focus:border-[#025c9f] outline-none transition font-semibold text-[#025c9f]' %}
         </div>
 
         <div class="flex-grow min-w-[160px]">
           <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Turno</label>
-          <div class="relative">
-            <select name="turno"
-              class="w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-white focus:border-[#025c9f] outline-none transition pr-10 appearance-none select-custom font-semibold text-[#025c9f]">
-              <option value="">Todos os Turnos</option>
-              <option value="M" {% if request.GET.turno == 'M' %}selected{% endif %}>Manhã</option>
-              <option value="T" {% if request.GET.turno == 'T' %}selected{% endif %}>Tarde</option>
-              <option value="N" {% if request.GET.turno == 'N' %}selected{% endif %}>Noite</option>
-            </select>
-            <i class="ph ph-caret-down absolute right-5 top-1/2 -translate-y-1/2 text-[#025c9f] pointer-events-none"></i>
-          </div>
+          {% filtro_multiplo 'turno' opcoes_turno vazio='Todos os Turnos' classe='w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-white focus:border-[#025c9f] outline-none transition font-semibold text-[#025c9f]' %}
         </div>
 
         <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:self-end">

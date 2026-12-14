@@ -105,29 +105,36 @@ class CurriculumMatrixListView(MatrixBaseView, ListView):
             )
 
         # Filtro de unidade (Admin DESUP pode selecionar)
-        unidade_id = self.request.GET.get('unidade_id')
-        if unidade_id and (user.perfil == 'DESUP' or user.is_superuser):
-            qs = qs.filter(unidades__id=unidade_id)
+        from django.db.models import Q
+        from apps.core.filtros_multiplos import valores_filtro
 
-        # Filtro de curso
-        curso_id = self.request.GET.get('curso_id')
-        if curso_id:
-            qs = qs.filter(curso_id=curso_id)
+        unidade_ids = valores_filtro(self.request, 'unidade_id', numerico=True)
+        if unidade_ids and (user.perfil == 'DESUP' or user.is_superuser):
+            qs = qs.filter(unidades__id__in=unidade_ids).distinct()
+
+        # Filtro de curso (1 ou mais)
+        curso_ids = valores_filtro(self.request, 'curso_id', numerico=True)
+        if curso_ids:
+            qs = qs.filter(curso_id__in=curso_ids)
 
         # Filtro de turno. A lista fechada mantém o filtro coerente com as
         # opções oficiais da matriz (Manhã, Tarde e Noite).
-        turno = self.request.GET.get('turno')
-        if turno in {'M', 'T', 'N'}:
-            qs = qs.filter(turno=turno)
+        turnos = valores_filtro(self.request, 'turno', validos={'M', 'T', 'N'})
+        if turnos:
+            qs = qs.filter(turno__in=turnos)
 
-        # Filtro de Status
-        status = self.request.GET.get('status', '')
-        if status == 'vigente':
-            qs = qs.filter(is_vigente=True, is_rascunho=False)
-        elif status == 'rascunho':
-            qs = qs.filter(is_rascunho=True)
-        elif status == 'historico':
-            qs = qs.filter(is_vigente=False, is_rascunho=False)
+        # Filtro de Status (1 ou mais)
+        condicoes_status = {
+            'vigente': Q(is_vigente=True, is_rascunho=False),
+            'rascunho': Q(is_rascunho=True),
+            'historico': Q(is_vigente=False, is_rascunho=False),
+        }
+        status_escolhidos = valores_filtro(self.request, 'status', validos=set(condicoes_status))
+        if status_escolhidos:
+            condicao = Q()
+            for status in status_escolhidos:
+                condicao |= condicoes_status[status]
+            qs = qs.filter(condicao)
 
         return qs
 
@@ -145,16 +152,23 @@ class CurriculumMatrixListView(MatrixBaseView, ListView):
         ctx['is_desup'] = self.request.user.perfil == 'DESUP' or self.request.user.is_superuser
         ctx['unidades'] = Unidade.objects.filter(status=True).order_by('nome')
         
-        unidade_id = self.request.GET.get('unidade_id')
+        from apps.core.filtros_multiplos import valor_unico, valores_filtro
+
+        unidade_ids = valores_filtro(self.request, 'unidade_id', numerico=True)
+        unidade_id = valor_unico(unidade_ids)
         cursos_qs = Course.objects.all()
-        if unidade_id:
-            cursos_qs = cursos_qs.filter(course_units__unidade_id=unidade_id)
+        if unidade_ids:
+            cursos_qs = cursos_qs.filter(course_units__unidade_id__in=unidade_ids)
         elif not (self.request.user.perfil == 'DESUP' or self.request.user.is_superuser):
             cursos_qs = cursos_qs.filter(course_units__unidade_id=self.request.user.unidade_id)
             if not unidade_id and self.request.user.unidade_id:
                 unidade_id = str(self.request.user.unidade_id)
 
         ctx['cursos'] = cursos_qs.distinct().order_by('nome')
+        ctx['opcoes_status_matriz'] = [
+            ('vigente', 'Vigentes'), ('rascunho', 'Rascunhos'), ('historico', 'Histórico (Anteriores)'),
+        ]
+        ctx['opcoes_turno'] = [('M', 'Manhã'), ('T', 'Tarde'), ('N', 'Noite')]
         ctx['unidade_selecionada_id'] = unidade_id
 
         # Resumo: mesmo escopo de perfil da lista, sem os filtros de tela.

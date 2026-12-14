@@ -200,28 +200,13 @@
     <!-- Filtros dentro da alocação da matriz -->
     <div class="flex flex-wrap items-end gap-4 bg-white rounded-xl shadow-sm border border-slate-100 p-4">
       <div class="w-full sm:w-48">
-        <label for="filterPeriodo" class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Período</label>
-        <select id="filterPeriodo"
-          class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition">
-          <option value="">Todos os períodos</option>
-          {% for p in periodos_disponiveis %}
-          <option value="{{ p }}">{{ p }}</option>
-          {% endfor %}
-        </select>
+        <span class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Período</span>
+        {% filtro_multiplo 'filtro_periodo' periodos_disponiveis vazio='Todos os períodos' classe='w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition' id_campo='filterPeriodo' rotulo_acessivel='Período' %}
       </div>
 
       <div class="w-full sm:w-64">
-        <label for="filterSituacao" class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Situação da Alocação</label>
-        <select id="filterSituacao"
-          class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition">
-          <option value="">Todas as situações</option>
-          <option value="PREENCHIDO">Preenchidos de docentes</option>
-          <option value="CARENCIA">Carência</option>
-          <option value="CARGO_DIRETIVO">Cargo diretivo em sala</option>
-          <option value="READAPTADO">Readaptado</option>
-          <option value="NAO_OFERECIDO">Não oferecido</option>
-          <option value="NAO_INFORMADO">Não informado</option>
-        </select>
+        <span class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Situação da Alocação</span>
+        {% filtro_multiplo 'filtro_situacao' opcoes_situacao_matriz vazio='Todas as situações' classe='w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 focus:bg-white focus:border-[#025c9f] outline-none transition' id_campo='filterSituacao' rotulo_acessivel='Situação da alocação' %}
       </div>
 
       <button type="button" id="clearMatrixFilters"
@@ -477,17 +462,22 @@
     return true;
   }
 
+  // Filtros da matriz (1 ou mais opções marcadas em cada um).
+  function valoresMarcados(id) {
+    const el = document.getElementById(id);
+    if (!el) return null;
+    return Array.from(el.querySelectorAll('input[type="checkbox"]:checked')).map(c => c.value);
+  }
+
   function applyMatrixFilters() {
-    const periodoEl = document.getElementById('filterPeriodo');
-    const situacaoEl = document.getElementById('filterSituacao');
-    if (!periodoEl || !situacaoEl) return;
-    const periodo = periodoEl.value;
-    const situacao = situacaoEl.value;
+    const periodos = valoresMarcados('filterPeriodo');
+    const situacoes = valoresMarcados('filterSituacao');
+    if (periodos === null || situacoes === null) return;
     const rows = Array.from(document.querySelectorAll('tr[data-qtd]'));
     let visible = 0;
     rows.forEach(tr => {
-      const okPeriodo = !periodo || (tr.dataset.periodo || '') === periodo;
-      const okSituacao = rowMatchesSituacao(tr, situacao);
+      const okPeriodo = !periodos.length || periodos.includes(tr.dataset.periodo || '');
+      const okSituacao = !situacoes.length || situacoes.some(sit => rowMatchesSituacao(tr, sit));
       const show = okPeriodo && okSituacao;
       tr.classList.toggle('hidden', !show);
       if (show) visible++;
@@ -502,7 +492,7 @@
     }
     const clearBtn = document.getElementById('clearMatrixFilters');
     if (clearBtn) {
-      const hasFilter = Boolean(periodo || situacao);
+      const hasFilter = Boolean(periodos.length || situacoes.length);
       clearBtn.classList.toggle('hidden', !hasFilter);
       clearBtn.classList.toggle('inline-flex', hasFilter);
     }
@@ -1048,37 +1038,42 @@
     // Período/Situação ficam salvos neste navegador (por usuário e unidade)
     // até o usuário clicar no X "Limpar filtros".
     const chaveFiltrosMatriz = 'harpia:filtros-matriz:{{ request.user.pk }}:{{ unidade_selecionada_id|default:"" }}';
+    function caixas(el) { return el ? Array.from(el.querySelectorAll('input[type="checkbox"]')) : []; }
     function salvarFiltrosMatriz() {
       try {
         const valores = {
-          periodo: filterPeriodo ? filterPeriodo.value : '',
-          situacao: filterSituacao ? filterSituacao.value : '',
+          periodo: valoresMarcados('filterPeriodo') || [],
+          situacao: valoresMarcados('filterSituacao') || [],
         };
-        if (valores.periodo || valores.situacao) {
+        if (valores.periodo.length || valores.situacao.length) {
           localStorage.setItem(chaveFiltrosMatriz, JSON.stringify(valores));
         } else {
           localStorage.removeItem(chaveFiltrosMatriz);
         }
       } catch (e) { /* navegador sem localStorage: segue sem salvar */ }
     }
-    function definirOpcao(select, valor) {
-      if (select && valor && Array.from(select.options).some(o => o.value === valor)) select.value = valor;
+    function marcar(el, valores) {
+      const lista = Array.isArray(valores) ? valores : (valores ? [valores] : []);
+      caixas(el).forEach(c => { c.checked = lista.includes(c.value); });
+      const primeira = caixas(el)[0];
+      if (primeira) primeira.dispatchEvent(new Event('change', { bubbles: true }));
     }
     try {
       const salvos = JSON.parse(localStorage.getItem(chaveFiltrosMatriz) || 'null');
       if (salvos) {
-        definirOpcao(filterPeriodo, salvos.periodo);
-        definirOpcao(filterSituacao, salvos.situacao);
+        marcar(filterPeriodo, salvos.periodo);
+        marcar(filterSituacao, salvos.situacao);
         applyMatrixFilters();
       }
     } catch (e) { /* valor salvo inválido: ignora */ }
 
-    if (filterPeriodo) filterPeriodo.addEventListener('change', () => { applyMatrixFilters(); salvarFiltrosMatriz(); });
-    if (filterSituacao) filterSituacao.addEventListener('change', () => { applyMatrixFilters(); salvarFiltrosMatriz(); });
+    [filterPeriodo, filterSituacao].forEach(el => {
+      if (el) el.addEventListener('change', () => { applyMatrixFilters(); salvarFiltrosMatriz(); });
+    });
     if (clearMatrixFilters) {
       clearMatrixFilters.addEventListener('click', () => {
-        if (filterPeriodo) filterPeriodo.value = '';
-        if (filterSituacao) filterSituacao.value = '';
+        marcar(filterPeriodo, []);
+        marcar(filterSituacao, []);
         applyMatrixFilters();
         salvarFiltrosMatriz();
       });

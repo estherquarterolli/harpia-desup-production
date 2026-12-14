@@ -1,0 +1,28 @@
+{% comment %}
+Filtro de múltipla escolha (checkboxes). Use pela tag {% filtro_multiplo %}
+de apps/core/templatetags/filtros_multiplos.py. Estilos em dashboard.css
+(.filtro-multiplo) e comportamento no script de base.html.
+{% endcomment %}
+<details class="filtro-multiplo" data-filtro-multiplo data-vazio="{{ vazio }}"{% if auto %} data-auto-enviar{% endif %}{% if id_campo %} id="{{ id_campo }}"{% endif %}>
+  <summary class="filtro-multiplo__botao {{ classe }}" aria-label="{{ rotulo_acessivel }}">
+    <span class="filtro-multiplo__resumo{% if algum_marcado %} filtro-multiplo__resumo--ativo{% endif %}" data-filtro-resumo>{{ resumo }}</span>
+    <i class="ph ph-caret-down filtro-multiplo__seta" aria-hidden="true"></i>
+  </summary>
+  <div class="filtro-multiplo__painel" role="group" aria-label="{{ rotulo_acessivel }}">
+    <input type="hidden" name="{{ nome }}" value="">
+    {% if itens|length > 1 %}
+    <div class="filtro-multiplo__acoes">
+      <button type="button" data-filtro-marcar="todos">Marcar todos</button>
+      <button type="button" data-filtro-marcar="nenhum">Limpar</button>
+    </div>
+    {% endif %}
+    {% for item in itens %}
+    <label class="filtro-multiplo__opcao">
+      <input type="checkbox" name="{{ nome }}" value="{{ item.valor }}"{% if item.marcado %} checked{% endif %}>
+      <span>{{ item.texto }}</span>
+    </label>
+    {% empty %}
+    <p class="filtro-multiplo__vazio">Nenhuma opção disponível.</p>
+    {% endfor %}
+  </div>
+</details>

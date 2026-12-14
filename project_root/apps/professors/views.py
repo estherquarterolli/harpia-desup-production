@@ -10,10 +10,11 @@ from django.views.generic import CreateView, DeleteView, DetailView, ListView, U
 
 from apps.accounts.mixins import PerfilRequiredMixin
 from apps.core.busca import filtrar_contem
+from apps.core.filtros_multiplos import valor_unico, valores_filtro
 from apps.allocations.services import semestre_atual
 from apps.core.models import Notificacao, SolicitacaoProfessorExterno, Unidade
 from .forms import ProfessorForm, SolicitacaoCadastroProfessorForm, SolicitacaoCessaoProfessorForm
-from .models import ContractType, Professor, filtro_vinculo_empregaticio
+from .models import ContractType, Professor, filtro_vinculo_empregaticio, filtro_vinculos_empregaticios
 from .services import (
     _bulk_ch_alocada, _bulk_ch_justificada, excluir_professor, motivo_exclusao_bloqueada,
 )
@@ -323,17 +324,16 @@ class ProfessorListView(LoginRequiredMixin, ListView):
         user = self.request.user
 
         q = self.request.GET.get('q', '')
-        carga = self.request.GET.get('ch', '')
-        if carga.isdigit():
-            carga = int(carga)
+        cargas = [int(c) for c in valores_filtro(self.request, 'ch', numerico=True)]
+        if cargas:
             qs = qs.filter(
                 Q(
                     carga_diferenciada=True,
-                    carga_horaria_personalizada=carga,
+                    carga_horaria_personalizada__in=cargas,
                 )
                 | Q(
                     carga_diferenciada=False,
-                    tipo_contrato__max_total_hours=carga,
+                    tipo_contrato__max_total_hours__in=cargas,
                 )
             )
         elif self.request.GET.get('regime'):
@@ -342,16 +342,19 @@ class ProfessorListView(LoginRequiredMixin, ListView):
             qs = qs.filter(
                 tipo_contrato__regime_trabalho__iexact=self.request.GET['regime']
             )
-        cargo = self.request.GET.get('cargo') or self.request.GET.get('tipo')
-        if cargo and cargo.isdigit():
-            qs = qs.filter(tipo_contrato_id=cargo)
-        vinculo = self.request.GET.get('vinculo', '')
-        if (user.perfil == 'DESUP' or user.is_superuser) and vinculo in dict(Professor.VinculoEmpregaticioChoices.choices):
-            qs = qs.filter(filtro_vinculo_empregaticio(vinculo))
-        unidade_id = self.request.GET.get('unidade_id')
-        if unidade_id:
+        cargos = (
+            valores_filtro(self.request, 'cargo', numerico=True)
+            or valores_filtro(self.request, 'tipo', numerico=True)
+        )
+        if cargos:
+            qs = qs.filter(tipo_contrato_id__in=cargos)
+        vinculos = valores_filtro(self.request, 'vinculo')
+        if (user.perfil == 'DESUP' or user.is_superuser) and vinculos:
+            qs = qs.filter(filtro_vinculos_empregaticios(vinculos))
+        unidade_ids = valores_filtro(self.request, 'unidade_id', numerico=True)
+        if unidade_ids:
             qs = qs.filter(
-                Q(unidades__id=unidade_id) | Q(unidade_principal_id=unidade_id)
+                Q(unidades__id__in=unidade_ids) | Q(unidade_principal_id__in=unidade_ids)
             ).distinct()
 
         # A base de professores continua compartilhada entre as unidades, mas,
@@ -389,20 +392,21 @@ class ProfessorListView(LoginRequiredMixin, ListView):
             carga_horaria_personalizada__isnull=False,
         ).values_list('carga_horaria_personalizada', flat=True)
         ctx['cargas_horarias'] = sorted(set(cargas_contratos) | set(cargas_personalizadas))
+        ctx['opcoes_ch'] = [(carga, f'{carga}h') for carga in ctx['cargas_horarias']]
         cargos = [
             (str(pk), nome)
             for pk, nome in ContractType.objects.permitidos().order_by('nome').values_list('pk', 'nome')
         ]
         ctx['cargos'] = cargos
         ctx['vinculos_empregaticios'] = Professor.VinculoEmpregaticioChoices.choices
-        ctx['vinculo_atual'] = self.request.GET.get('vinculo', '')
+        ctx['vinculo_atual'] = valores_filtro(self.request, 'vinculo')
         ctx['tipos'] = cargos  # compatibilidade com integrações e testes existentes
         ctx['total_filtrados'] = ctx['paginator'].count if ctx.get('paginator') else len(ctx['professores'])
         params = self.request.GET.copy()
         params.pop('page', None)
         ctx['querystring'] = params.urlencode()
         ctx['filtros_ativos'] = any(
-            self.request.GET.get(k)
+            valores_filtro(self.request, k)
             for k in ('q', 'ch', 'cargo', 'regime', 'tipo', 'unidade_id', 'vinculo')
         )
         visao_unidade = user.perfil == 'COORDENADOR_UNIDADE' and not user.is_superuser
@@ -425,8 +429,8 @@ class ProfessorListView(LoginRequiredMixin, ListView):
                 ctx['kpis'].append(
                     {'rotulo': 'Encontrados', 'valor': ctx['total_filtrados'], 'tom': 'cinza', 'icone': 'ph-funnel'}
                 )
-        ctx['ch_atual'] = self.request.GET.get('ch', '')
-        ctx['cargo_atual'] = self.request.GET.get('cargo') or self.request.GET.get('tipo', '')
+        ctx['ch_atual'] = valores_filtro(self.request, 'ch')
+        ctx['cargo_atual'] = valores_filtro(self.request, 'cargo') or valores_filtro(self.request, 'tipo')
 
         # Coordenador não pode mais CRIAR (CRUD parcial) mas pode visualizar e editar
         ctx['pode_crud'] = (
@@ -441,9 +445,10 @@ class ProfessorListView(LoginRequiredMixin, ListView):
         if user.perfil == 'COORDENADOR_UNIDADE' and user.unidade:
             unidade_atual = user.unidade
             ctx['unidade_atual'] = unidade_atual
-        elif user.perfil == 'DESUP' and self.request.GET.get('unidade_id'):
+        elif user.perfil == 'DESUP' and valor_unico(valores_filtro(self.request, 'unidade_id', numerico=True)):
+            # Detalhes por unidade (colunas de cursos/carga) só com UMA unidade marcada.
             unidade_atual = Unidade.objects.filter(
-                pk=self.request.GET.get('unidade_id')
+                pk=valor_unico(valores_filtro(self.request, 'unidade_id', numerico=True))
             ).first()
             ctx['unidade_atual'] = unidade_atual
 

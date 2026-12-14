@@ -18,6 +18,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy, reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
+
+from apps.core.filtros_multiplos import valor_unico, valores_filtro
 from django.views.generic import ListView, DetailView, CreateView, UpdateView, TemplateView
 from django.core.paginator import Paginator
 
@@ -133,6 +135,7 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
         semestre = request.GET.get("semestre", _semestre_atual())
 
         unidade = None
+        unidade_ids_filtro = []
         if perfil == "COORDENADOR_UNIDADE":
             unidade = user.unidade
             if not unidade:
@@ -141,22 +144,27 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
             unidades = [unidade]
         else:
             unidades = Unidade.objects.filter(status=True).order_by("nome")
-            unidade_id = request.GET.get("unidade_id")
+            # DESUP pode marcar 1 ou mais unidades; com uma só, a tela mostra os
+            # detalhes daquela unidade (janela, navegação), como antes.
+            unidade_ids_filtro = valores_filtro(request, "unidade_id", numerico=True)
+            unidade_id = valor_unico(unidade_ids_filtro)
             unidade = Unidade.objects.filter(pk=unidade_id).first() if unidade_id else None
 
         q = request.GET.get("q", "").strip()
         # CORR-015: normaliza para o token canônico. O `replace(" ", "_")` mantém
         # compatível qualquer URL antiga com `?status=Sem registro`.
-        status_filtro = request.GET.get("status", "").strip().lower().replace(" ", "_")
-        justificativa_filtro = request.GET.get("justificativa", "").strip().lower()
+        status_filtro = [v.lower().replace(" ", "_") for v in valores_filtro(request, "status")]
+        justificativa_filtro = [v.lower() for v in valores_filtro(request, "justificativa")]
         aba_ativa = request.GET.get("aba", "pendencias").strip().lower()
         is_desup = perfil == "DESUP" or user.is_superuser
         from apps.professors.models import Professor
-        vinculo = request.GET.get('vinculo', '') if is_desup else ''
+        vinculos = valores_filtro(
+            request, 'vinculo', validos=set(dict(Professor.VinculoEmpregaticioChoices.choices))
+        ) if is_desup else []
         if is_desup:
             # Para a DESUP, o estado é definido exclusivamente pelas três abas.
             # Ignora URLs antigas com ?status= para não cruzar filtros incompatíveis.
-            status_filtro = ""
+            status_filtro = []
             if aba_ativa not in {"pendencias", "reprovados", "aprovados"}:
                 aba_ativa = "pendencias"
         else:
@@ -173,11 +181,17 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
         # A busca textual é aplicada depois da montagem das linhas para alcançar
         # todos os dados exibidos (docente, ID, SEI, justificativa, status e CH),
         # não somente o nome do professor.
-        raw_data = get_pendencias_data(unidade_id_to_filter, semestre)
-        if vinculo in dict(Professor.VinculoEmpregaticioChoices.choices):
+        if perfil != 'COORDENADOR_UNIDADE' and len(unidade_ids_filtro) > 1:
+            # Várias unidades marcadas: junta as linhas de cada uma.
+            raw_data = []
+            for uid in unidade_ids_filtro:
+                raw_data.extend(get_pendencias_data(int(uid), semestre))
+        else:
+            raw_data = get_pendencias_data(unidade_id_to_filter, semestre)
+        if vinculos:
             raw_data = [
                 item for item in raw_data
-                if item['professor'].vinculo_empregaticio_codigo == vinculo
+                if item['professor'].vinculo_empregaticio_codigo in vinculos
             ]
 
         nav_context = _extracurricular_navigation_context(
@@ -255,12 +269,12 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
         if status_filtro:
             pendencias_data = [
                 item for item in pendencias_data
-                if item.get("status_token") == status_filtro
+                if item.get("status_token") in status_filtro
             ]
         if justificativa_filtro:
             pendencias_data = [
                 item for item in pendencias_data
-                if item.get("justificativa_token") == justificativa_filtro
+                if item.get("justificativa_token") in justificativa_filtro
             ]
 
         # Limita o HTML e o trabalho do navegador. Os filtros continuam sendo
@@ -269,6 +283,11 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
         page_obj = paginator.get_page(request.GET.get('page'))
         params = request.GET.copy()
         params.pop('page', None)
+        # As abas mantêm os filtros escolhidos (unidades, vínculos, busca...).
+        params_abas = params.copy()
+        for chave in ('aba', 'semestre', 'limpar_filtros'):
+            params_abas.pop(chave, None)
+        nav_filtros_qs = params_abas.urlencode()
 
         # Semestres para o filtro
         semestres = _gerar_semestres()
@@ -305,11 +324,21 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
             "paginator": paginator,
             "is_paginated": page_obj.has_other_pages(),
             "querystring": params.urlencode(),
+            "nav_filtros_qs": nav_filtros_qs,
             "total_pendencias": paginator.count,
             "q": q,
             "is_desup": is_desup,
             "vinculos_empregaticios": Professor.VinculoEmpregaticioChoices.choices,
-            "vinculo_atual": vinculo,
+            "vinculo_atual": vinculos,
+            "unidade_ids_filtro": unidade_ids_filtro if perfil != "COORDENADOR_UNIDADE" else [],
+            "opcoes_status_extra": [
+                ("rascunho", "Rascunho"), ("pendente", "Pendente"), ("finalizado", "Finalizado"),
+                ("parcial", "Parcial"), ("indeferido", "Indeferido"), ("sem_registro", "Sem registro"),
+            ],
+            "opcoes_justificativa_extra": [
+                ("tcc", "Orientação de TCC"), ("extensao", "Atividade extensionista"),
+                ("reducao", "Redução de CH"), ("licenca", "Licença"),
+            ] + ([] if is_desup else [("sem_registro", "Sem registro")]),
             "status_filtro": status_filtro,
             "justificativa_filtro": justificativa_filtro,
             "aba_ativa": aba_ativa,
