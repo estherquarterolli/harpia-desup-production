@@ -331,3 +331,122 @@ class OrigensComunicacaoTests(ProfessorE2EBase):
         self.assertEqual(Notificacao.objects.count(), 5)
         self.assertEqual(Notificacao.objects.filter(unidade_origem=self.unidade_a).count(), 5)
         delay.assert_not_called()
+
+
+@override_settings(
+    EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+    DEFAULT_FROM_EMAIL='harpia@desup.faetec.rj.gov.br',
+    PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'],
+)
+class EnviarEmailUnidadesTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.u1 = Unidade.objects.create(nome='Unidade Alfa', sigla='ALFA', status=True)
+        cls.u2 = Unidade.objects.create(nome='Unidade Beta', sigla='BETA', status=True)
+        cls.u_sem_coord = Unidade.objects.create(nome='Unidade Sem Coord', sigla='SEMC', status=True)
+        cls.u_inativa = Unidade.objects.create(nome='Unidade Inativa', sigla='INAT', status=False)
+
+        cls.ti = User.objects.create_user(
+            email='ti.envio@example.test', password='senha', perfil='ADMIN', forcar_troca_senha=False,
+        )
+        cls.desup = User.objects.create_user(
+            email='desup.envio@example.test', password='senha', perfil='DESUP',
+            unidade=cls.u1, forcar_troca_senha=False,
+        )
+        cls.coord1 = User.objects.create_user(
+            email='coord1@example.test', password='senha', perfil='COORDENADOR_UNIDADE',
+            unidade=cls.u1, forcar_troca_senha=False,
+        )
+        cls.coord2 = User.objects.create_user(
+            email='coord2@example.test', password='senha', perfil='COORDENADOR_UNIDADE',
+            unidade=cls.u2, forcar_troca_senha=False,
+        )
+        cls.coord_inativo = User.objects.create_user(
+            email='inativo@example.test', password='senha', perfil='COORDENADOR_UNIDADE',
+            unidade=cls.u1, is_active=False, forcar_troca_senha=False,
+        )
+        cls.coord_u_inativa = User.objects.create_user(
+            email='coord.inat@example.test', password='senha', perfil='COORDENADOR_UNIDADE',
+            unidade=cls.u_inativa, forcar_troca_senha=False,
+        )
+        cls.url = reverse('alloc_admin:core_configuracaocomunicacao_changelist')
+
+    def _post_email(self, **dados):
+        payload = {
+            'acao': 'enviar_email',
+            'usuario': self.ti.pk,
+            'email-modo_envio': 'todas',
+            'email-assunto': 'Comunicado importante',
+            'email-mensagem': 'Prezados coordenadores, segue aviso.',
+            **dados,
+        }
+        return self.client.post(self.url, payload, follow=False)
+
+    def test_apenas_admin_pode_enviar_comunicado(self):
+        for usuario in (self.desup, self.coord1):
+            self.client.force_login(usuario)
+            self.assertEqual(self._post_email().status_code, 302)
+        User.objects.filter(pk=self.desup.pk).update(is_staff=True)
+        self.client.force_login(self.desup)
+        self.assertEqual(self._post_email().status_code, 403)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_envia_para_todas_unidades_ativas_em_bcc_e_audita(self):
+        self.client.force_login(self.ti)
+        response = self._post_email()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(len(mail.outbox), 1)
+        enviado = mail.outbox[0]
+        self.assertEqual(enviado.from_email, 'harpia@desup.faetec.rj.gov.br')
+        self.assertEqual(enviado.to, ['harpia@desup.faetec.rj.gov.br'])
+        self.assertEqual(sorted(enviado.bcc), ['coord1@example.test', 'coord2@example.test'])
+        self.assertEqual(enviado.subject, 'Comunicado importante')
+        self.assertIn('Prezados coordenadores', enviado.body)
+
+        evento = AuditoriaGlobal.objects.get(acao='COMUNICADO_EMAIL_ENVIADO')
+        self.assertEqual(evento.usuario, self.ti)
+        self.assertEqual(evento.objeto, 'Comunicado importante')
+
+    def test_envia_apenas_para_unidades_selecionadas(self):
+        self.client.force_login(self.ti)
+        response = self._post_email(
+            **{'email-modo_envio': 'selecionadas', 'email-unidades': [self.u2.pk]},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].bcc, ['coord2@example.test'])
+
+    def test_validacao_selecionadas_sem_unidade_nao_envia(self):
+        self.client.force_login(self.ti)
+        response = self._post_email(**{'email-modo_envio': 'selecionadas'})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['email_form'].errors)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_unidade_sem_coordenador_ativo_exibe_aviso_ou_erro(self):
+        self.client.force_login(self.ti)
+        # Apenas unidade sem coordenador -> não envia e exibe erro
+        resp_erro = self._post_email(
+            **{'email-modo_envio': 'selecionadas', 'email-unidades': [self.u_sem_coord.pk]},
+        )
+        self.assertEqual(resp_erro.status_code, 200)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertContains(resp_erro, 'Nenhum coordenador de unidade ativo')
+
+        # Mistura unidade válida e sem coordenador -> envia e avisa
+        resp_ok = self.client.post(
+            self.url,
+            {
+                'acao': 'enviar_email',
+                'usuario': self.ti.pk,
+                'email-modo_envio': 'selecionadas',
+                'email-unidades': [self.u1.pk, self.u_sem_coord.pk],
+                'email-assunto': 'Aviso parcial',
+                'email-mensagem': 'Texto do aviso.',
+            },
+            follow=True,
+        )
+        self.assertEqual(resp_ok.status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].bcc, ['coord1@example.test'])
+        self.assertContains(resp_ok, 'SEMC')

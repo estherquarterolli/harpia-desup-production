@@ -2,6 +2,7 @@
 {# Contexto: comp, linha (AlocacaoTurmaDocente ou None), extra (linha adicional), nova (modelo para o botão "+"). #}
 {# CAP: trava_estrutura esconde "remover linha"; slot_regente (regente da turma) esconde "Não oferecido". #}
 <div class="ac-slot flex items-start gap-1.5">
+  {% if not trava_estrutura and not slot_regente %}<span class="ac-tnum" title="Turma {{ num|default:'' }}">T{{ num|default:'' }}</span>{% endif %}
   <div class="ac-docente relative flex-1 min-w-0"
        data-linha-id="{% if nova %}novo{% elif linha %}{{ linha.id }}{% endif %}"
        data-current-id="{% if linha.docente %}{{ linha.docente.id }}{% elif linha %}SEM_PROFESSOR{% elif not nova and comp.status == 'NAO_OFERECIDA' %}NAO_OFERECIDA{% else %}NAO_INFORMADO{% endif %}"
@@ -23,7 +24,7 @@
                {% if linha.docente and linha.cargo_diretivo %}ac-text-diretivo font-semibold{% elif linha.docente and linha.outra_unidade %}ac-text-outra font-semibold{% elif linha.docente %}text-emerald-800 font-semibold{% elif linha %}ac-text-carencia font-semibold{% elif not nova and comp.status == 'NAO_OFERECIDA' %}text-slate-500 font-semibold{% else %}text-slate-400{% endif %}"
              placeholder="{% if not linha and not nova and comp.status == 'NAO_OFERECIDA' %}Não oferecido{% elif linha %}Sem professor{% else %}Não informado{% endif %}"
              value="{% if linha.docente %}{{ linha.docente.nome }}{% elif not linha and not nova and comp.status == 'NAO_OFERECIDA' %}Não oferecido{% endif %}"
-             aria-label="Docente de {{ comp.nome_disciplina }}{% if extra %} (linha adicional){% endif %}"
+             aria-label="Docente de {{ comp.nome_disciplina }}{% if num %} — turma {{ num }}{% endif %}"
              autocomplete="off"
              {% if user.perfil != 'DESUP' and user.perfil != 'COORDENADOR_UNIDADE' %}disabled{% endif %}
       >
@@ -62,9 +63,18 @@
       </div>
     </div>
   </div>
+  {% if not slot_regente %}
+  <div class="ac-turno-wrap"{% if not linha.pk %} hidden{% endif %}>
+    <button type="button" class="ac-turno-btn{% if linha.turno %} on{% endif %}" data-turno="{{ linha.turno|default:'' }}" data-turno-matriz="{{ turno_matriz|default:'' }}"
+            title="Turno da turma" aria-haspopup="menu" aria-label="Turno da turma de {{ comp.nome_disciplina }}"
+            {% if user.perfil != 'DESUP' and user.perfil != 'COORDENADOR_UNIDADE' %}disabled{% endif %}>
+      <i class="ph ph-clock" aria-hidden="true"></i><span class="ac-turno-txt">{% if linha.turno %}{{ linha.get_turno_display }}{% endif %}</span>
+    </button>
+  </div>
+  {% endif %}
   {% if extra or nova %}{% if not trava_estrutura %}
   <button type="button" class="ac-remove mt-1 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors"
-          title="Remover esta linha" aria-label="Remover esta linha de docente">
+          title="Remover turma" aria-label="Remover turma">
     <i class="ph ph-x text-base" aria-hidden="true"></i>
   </button>
   {% endif %}{% endif %}

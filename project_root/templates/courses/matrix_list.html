@@ -33,6 +33,24 @@
           </div>
         </div>
 
+        {% if is_desup %}
+        <div class="flex-grow min-w-[160px]">
+          <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Unidade</label>
+          <div class="relative">
+            <select name="unidade_id" id="id_unidade_select"
+              class="w-full px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-white focus:border-[#025c9f] outline-none transition pr-10 appearance-none select-custom font-semibold text-[#025c9f]">
+              <option value="">Todas as Unidades</option>
+              {% for u in unidades %}
+              <option value="{{ u.id }}" {% if unidade_selecionada_id == u.id|stringformat:"s" %}selected{% endif %}>
+                {{ u.sigla }} — {{ u.nome }}
+              </option>
+              {% endfor %}
+            </select>
+            <i class="ph ph-caret-down absolute right-5 top-1/2 -translate-y-1/2 text-[#025c9f] pointer-events-none"></i>
+          </div>
+        </div>
+        {% endif %}
+
         <div class="flex-grow min-w-[160px]">
           <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Curso</label>
           <div class="relative">

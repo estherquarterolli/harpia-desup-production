@@ -1,8 +1,8 @@
 {% extends 'base.html' %}
 {% load static %}
 
-{% block title %}Nova Justificativa Extracurricular — Harpia-DESUP{% endblock %}
-{% block header_title %}Nova Justificativa Extracurricular{% endblock %}
+{% block title %}{% if modulo == 'justificativas' %}Nova justificativa{% else %}Novo registro extracurricular{% endif %} — Harpia-DESUP{% endblock %}
+{% block header_title %}{% if modulo == 'justificativas' %}Nova justificativa{% else %}Novo registro extracurricular{% endif %}{% endblock %}
 
 {% block content %}
 <div class="mx-auto w-full max-w-4xl p-1 sm:p-2 md:p-0">

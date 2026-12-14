@@ -28,14 +28,14 @@ class PaginacaoAlocacaoTests(TestCase):
             id_funcional='PAG-1', rh_nome='Docente Disponível',
             unidade_principal=cls.unidade, tipo_contrato=contrato,
         )
-        for i in range(4):
-            curso = Course.objects.create(nome=f'Curso {i}', sigla=f'P{i}')
+        for i in range(10):
+            curso = Course.objects.create(nome=f'Curso {i:02d}', sigla=f'P{i:02d}')
             matriz = CurriculumMatrix.objects.create(
-                curso=curso, nome=f'Matriz {i}', turno='M', is_vigente=True,
+                curso=curso, nome=f'Matriz {i:02d}', turno='M', is_vigente=True,
             )
             matriz.unidades.add(cls.unidade)
             MatrixComponent.objects.create(
-                matriz=matriz, nome_temporario=f'Disciplina {i}', codigo=f'PAG{i}',
+                matriz=matriz, nome_temporario=f'Disciplina {i:02d}', codigo=f'PAG{i}',
                 periodo='1', carga_horaria=40,
             )
 
@@ -56,15 +56,27 @@ class PaginacaoAlocacaoTests(TestCase):
                 self.client.force_login(usuario)
                 primeira = self.client.get(reverse('alloc_curricular'), {'unidade_id': self.unidade.pk})
                 self.assertEqual(primeira.status_code, 200)
-                self.assertContains(primeira, 'Disciplina 0')
-                self.assertNotContains(primeira, 'Disciplina 3')
+                self.assertContains(primeira, 'Matriz 00')
+                self.assertNotContains(primeira, 'Matriz 09')
 
                 segunda = self.client.get(self.link_paginacao(primeira, 'Ver mais'))
                 self.assertEqual(segunda.status_code, 200)
-                self.assertContains(segunda, 'Disciplina 3')
-                self.assertContains(segunda, 'class="ac-input ')
-                self.assertContains(segunda, "document.addEventListener('DOMContentLoaded'")
-                self.assertContains(segunda, 'id="allocConfirmModal"')
+                self.assertContains(segunda, 'Matriz 09')
+
+                matriz_0 = CurriculumMatrix.objects.get(nome='Matriz 00')
+                detalhe = self.client.get(reverse('alloc_curricular'), {
+                    'unidade_id': self.unidade.pk,
+                    'matriz_id': matriz_0.pk,
+                })
+                self.assertEqual(detalhe.status_code, 200)
+                self.assertContains(detalhe, 'Disciplina 00')
+                self.assertContains(detalhe, 'class="ac-input ')
+                self.assertContains(detalhe, "document.addEventListener('DOMContentLoaded'")
+                self.assertContains(detalhe, 'id="allocConfirmModal"')
+                self.assertContains(detalhe, 'id="filterPeriodo"')
+                self.assertContains(detalhe, 'id="filterSituacao"')
+                for situacao in ('PREENCHIDO', 'CARENCIA', 'CARGO_DIRETIVO', 'READAPTADO', 'NAO_OFERECIDO', 'NAO_INFORMADO'):
+                    self.assertContains(detalhe, f'value="{situacao}"')
 
                 busca = self.client.get(reverse('buscar_professores'), {
                     'q': 'Disponivel', 'unidade_alocacao': self.unidade.pk,
@@ -74,7 +86,37 @@ class PaginacaoAlocacaoTests(TestCase):
 
                 volta = self.client.get(self.link_paginacao(segunda, 'Anteriores'))
                 self.assertEqual(volta.status_code, 200)
-                self.assertContains(volta, 'Disciplina 0')
+                self.assertContains(volta, 'Matriz 00')
+
+    def test_card_matriz_exibe_resumo_e_barra_verde_quando_100_porcento(self):
+        from apps.allocations.services import atribuir_docente
+        from apps.courses.models import CourseUnit
+
+        matriz = CurriculumMatrix.objects.get(nome='Matriz 00')
+        CourseUnit.objects.create(curso=matriz.curso, unidade=self.unidade)
+        comp_extra = MatrixComponent.objects.create(
+            matriz=matriz, nome_temporario='Disciplina Extra', codigo='PAGEX',
+            periodo='2', carga_horaria=40,
+        )
+        self.client.force_login(self.desup)
+
+        parcial = self.client.get(reverse('alloc_curricular'), {'unidade_id': self.unidade.pk})
+        card_parcial = next(c for c in parcial.context['matrizes_cards'] if c['matriz'].pk == matriz.pk)
+        self.assertEqual(card_parcial['preenchidos'], 0)
+        self.assertEqual(card_parcial['ofertados'], 2)
+        self.assertEqual(card_parcial['percentual'], 0)
+        self.assertFalse(card_parcial['completa'])
+
+        atribuir_docente(matriz.componentes_da_matriz.get(codigo='PAG0'), self.professor, self.unidade)
+        atribuir_docente(comp_extra, self.professor, self.unidade)
+
+        completo = self.client.get(reverse('alloc_curricular'), {'unidade_id': self.unidade.pk})
+        card_completo = next(c for c in completo.context['matrizes_cards'] if c['matriz'].pk == matriz.pk)
+        self.assertEqual(card_completo['preenchidos'], 2)
+        self.assertEqual(card_completo['ofertados'], 2)
+        self.assertEqual(card_completo['percentual'], 100)
+        self.assertTrue(card_completo['completa'])
+        self.assertContains(completo, 'background-color: #10b981;')
 
     def test_paginacao_compartilhada_mantem_htmx_por_padrao(self):
         pagina = Paginator(range(4), 3).get_page(1)

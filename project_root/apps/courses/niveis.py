@@ -18,6 +18,7 @@ from math import ceil
 
 SUPERIOR = 'SUPERIOR'
 INFANTIL = 'INFANTIL'
+CASA_CRIANCA = 'CASA_CRIANCA'
 FUND_INICIAIS = 'FUND_INICIAIS'
 FUND_FINAIS = 'FUND_FINAIS'
 ESPECIAL = 'ESPECIAL'
@@ -69,6 +70,14 @@ class RegrasModalidade:
         return 'Tempos/sem' if self.cap else 'Crédito'
 
     @property
+    def turma_extra_requer_desup(self) -> bool:
+        """Da Educação Infantil ao Ensino Médio (e técnico), a 2ª turma depende da DESUP.
+
+        No ensino superior a unidade abre turmas adicionais sem autorização.
+        """
+        return self.cap
+
+    @property
     def rotulo_etapa(self) -> str:
         """Nome da etapa da matriz: Período (superior), Ano ou Semestre (CAP)."""
         if not self.cap:
@@ -82,6 +91,9 @@ _REGRAS = {
         RegrasModalidade(SUPERIOR, 'Ensino Superior', cap=False, semanas_letivas=SEMANAS_SEMESTRE),
         RegrasModalidade(INFANTIL, 'CAP — Educação Infantil', cap=True, semanas_letivas=SEMANAS_ANO,
                          professor_unico_por_turma=True),
+        # Casa da Criança: subdivisão da Educação Infantil, com as mesmas regras.
+        RegrasModalidade(CASA_CRIANCA, 'CAP — Educação Infantil (Casa da Criança)', cap=True,
+                         semanas_letivas=SEMANAS_ANO, professor_unico_por_turma=True),
         RegrasModalidade(FUND_INICIAIS, 'CAP — Ensino Fundamental (anos iniciais)', cap=True,
                          semanas_letivas=SEMANAS_ANO, professor_unico_por_turma=True),
         RegrasModalidade(FUND_FINAIS, 'CAP — Ensino Fundamental (anos finais)', cap=True,
@@ -105,6 +117,91 @@ _REGRAS = {
 MODALIDADE_CHOICES = [(codigo, regras.nome) for codigo, regras in _REGRAS.items()]
 MODALIDADES_CAP = tuple(c for c, r in _REGRAS.items() if r.cap)
 MODALIDADES_TURMA_UNICA = tuple(c for c, r in _REGRAS.items() if r.professor_unico_por_turma)
+
+
+# ─── Eixos de ensino (agrupamento e cor das telas) ─────────────────────────────
+# Cada modalidade cai num eixo; a Casa da Criança fica dentro da Educação Infantil.
+# A "família" define a cor: Ed. Infantil, Anos Iniciais, Anos Finais, Ensino Médio,
+# Ensino Técnico e Ensino Superior têm cores próprias.
+EIXOS = [
+    # (código do eixo, nome, família de cor)
+    (INFANTIL, 'Ed. Infantil', 'infantil'),
+    (FUND_INICIAIS, 'Anos Iniciais', 'iniciais'),
+    (FUND_FINAIS, 'Anos Finais', 'finais'),
+    (ESPECIAL, 'Educação Especial', 'iniciais'),
+    (MEDIO, 'Ensino Médio', 'medio'),
+    (NORMAL, 'Curso Normal', 'medio'),
+    (EJA, 'EJA', 'medio'),
+    (TEC_INTEGRADO, 'Técnico integrado ao Ensino Médio', 'tecnico'),
+    (TEC_SUBSEQUENTE, 'Técnico subsequente', 'tecnico'),
+    (SUPERIOR, 'Ensino Superior', 'superior'),
+]
+EIXO_DA_MODALIDADE = {CASA_CRIANCA: INFANTIL}
+SUBEIXO_DA_MODALIDADE = {CASA_CRIANCA: 'Casa da Criança'}
+
+# Família -> (cor forte, fundo claro). As mesmas cores em todas as telas.
+CORES_FAMILIA = {
+    'infantil': ('#db2777', '#fdf2f8'),
+    'iniciais': ('#ea580c', '#fff7ed'),
+    'finais': ('#16a34a', '#f0fdf4'),
+    'medio': ('#2563eb', '#eff6ff'),
+    'tecnico': ('#7c3aed', '#f5f3ff'),
+    'superior': ('#0f766e', '#f0fdfa'),
+}
+# Família -> ícone (Phosphor). O mesmo ícone em todas as telas.
+ICONES_FAMILIA = {
+    'infantil': 'ph-baby',
+    'iniciais': 'ph-backpack',
+    'finais': 'ph-books',
+    'medio': 'ph-student',
+    'tecnico': 'ph-wrench',
+    'superior': 'ph-graduation-cap',
+}
+_EIXOS = {codigo: (nome, familia) for codigo, nome, familia in EIXOS}
+
+
+def eixo_de(modalidade) -> str:
+    """Código do eixo da modalidade (vazio/desconhecido = Ensino Superior)."""
+    modalidade = modalidade or SUPERIOR
+    codigo = EIXO_DA_MODALIDADE.get(modalidade, modalidade)
+    return codigo if codigo in _EIXOS else SUPERIOR
+
+
+def nome_eixo(codigo) -> str:
+    return _EIXOS.get(codigo, _EIXOS[SUPERIOR])[0]
+
+
+def familia_eixo(codigo) -> str:
+    return _EIXOS.get(codigo, _EIXOS[SUPERIOR])[1]
+
+
+def cores_eixo(codigo):
+    """(cor forte, fundo claro) do eixo."""
+    return CORES_FAMILIA[familia_eixo(codigo)]
+
+
+def icone_eixo(codigo) -> str:
+    return ICONES_FAMILIA[familia_eixo(codigo)]
+
+
+def visual_eixo(modalidade) -> dict:
+    """Eixo, nome, subeixo, família, cores e ícone de uma modalidade (para as telas)."""
+    codigo = eixo_de(modalidade)
+    cor, fundo = cores_eixo(codigo)
+    return {
+        'codigo': codigo,
+        'nome': nome_eixo(codigo),
+        'subeixo': subeixo_de(modalidade),
+        'familia': familia_eixo(codigo),
+        'cor': cor,
+        'fundo': fundo,
+        'icone': icone_eixo(codigo),
+    }
+
+
+def subeixo_de(modalidade) -> str:
+    """Subdivisão dentro do eixo (ex.: Casa da Criança); vazio quando não há."""
+    return SUBEIXO_DA_MODALIDADE.get(modalidade or '', '')
 
 
 def regras_de(modalidade) -> RegrasModalidade:

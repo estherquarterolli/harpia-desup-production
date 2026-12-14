@@ -49,6 +49,29 @@ from apps.extra_curricular.models import (
     ReducaoCargaHoraria,
 )
 from apps.extra_curricular.services import get_pendencias_data
+from apps.extra_curricular.services import (
+    MODULO_EXTRA, MODULO_JUSTIFICATIVAS, linhas_do_modulo,
+)
+
+
+def _modulo(request):
+    """Módulo em uso (Justificativas ou Extracurricular), lembrado na sessão.
+
+    As telas de registro (nova, lote e detalhe) são as mesmas nos dois módulos;
+    o módulo define quais tipos aparecem: Redução de CH e Licença nas
+    Justificativas, os demais no Extracurricular.
+    """
+    valor = (request.GET.get("modulo") or request.POST.get("modulo") or "").strip().lower()
+    if valor in (MODULO_JUSTIFICATIVAS, MODULO_EXTRA):
+        request.session["extra_modulo"] = valor
+        return valor
+    return request.session.get("extra_modulo", MODULO_EXTRA)
+
+
+def _url_lista_modulo(request):
+    if request.session.get("extra_modulo") == MODULO_JUSTIFICATIVAS:
+        return reverse("justificativas")
+    return reverse("extra_curricular:pendencia_list")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -68,6 +91,12 @@ def _extracurricular_navigation_context(user, unidade, semestre, raw_data=None):
     unidade_id = unidade.pk if unidade else None
     if raw_data is None:
         raw_data = get_pendencias_data(unidade_id, semestre)
+    # Redução de CH e Licenças contam na página Justificativas; o resto no Extracurricular.
+    raw_justificativas = linhas_do_modulo(raw_data, MODULO_JUSTIFICATIVAS)
+    raw_data = [
+        item for item in linhas_do_modulo(raw_data, MODULO_EXTRA)
+        if not item.get("so_justificativas")
+    ]
 
     pendencias_qs = PendenciaExtra.objects.filter(semestre=semestre)
     atividades_qs = AtividadeEstagioSupervisao.objects.for_user(user).filter(
@@ -107,9 +136,9 @@ def _extracurricular_navigation_context(user, unidade, semestre, raw_data=None):
             )
             for token in ("tcc", "extensao")
         },
-        # Aba "Justificativas": todas as justificativas já enviadas, de qualquer tipo.
+        # Página "Justificativas": Redução de CH e Licenças já enviadas.
         "nav_justificativas_count": sum(
-            1 for item in raw_data
+            1 for item in raw_justificativas
             if item.get("pendencia") and item.get("status_token") != "rascunho"
         ),
         "nav_estagios_count": atividades_qs.count(),
@@ -141,6 +170,8 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
 
         user = request.user
         perfil = user.perfil
+        modulo = MODULO_JUSTIFICATIVAS if self.modo_justificativas else MODULO_EXTRA
+        request.session["extra_modulo"] = modulo
 
         semestre = request.GET.get("semestre", _semestre_atual())
 
@@ -201,17 +232,22 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
             semestre,
             raw_data=raw_data,
         )
+        raw_data = linhas_do_modulo(raw_data, modulo)
 
         # Filtro de Status — CORR-015: compara com o token canônico calculado em
         # services.status_token(), o MESMO consumido pelos <option value> e pelo
         # data-status das linhas (filtro instantâneo em JS). Antes cada camada usava
         # um vocabulário próprio e "Sem registro" nunca casava com 'sem_registro'.
         pendencias_data = raw_data
+        if aba_ativa != "justificativas" and (aba_ativa != "pendencias" or is_desup):
+            # Linha neutra (docente só com redução/licença) fica só na aba Pendências.
+            pendencias_data = [item for item in pendencias_data if not item.get("so_justificativas")]
         if aba_ativa == "justificativas":
+            # Redução de CH e Licenças: as enviadas e, para a unidade, também os rascunhos.
             pendencias_data = [
                 item for item in pendencias_data
                 if item.get("pendencia")
-                and item.get("status_token") != "rascunho"
+                and (not is_desup or item.get("status_token") != "rascunho")
             ]
         elif is_desup:
             token_por_aba = {
@@ -335,6 +371,7 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
             "justificativa_filtro": justificativa_filtro,
             "aba_ativa": aba_ativa,
             "modo_justificativas": self.modo_justificativas,
+            "modulo": modulo,
             "url_lista": reverse("justificativas") if self.modo_justificativas else reverse("extra_curricular:pendencia_list"),
             "rascunho_professor_ids": rascunho_professor_ids,
             "rascunhos_count": rascunhos_count,
@@ -390,7 +427,8 @@ class PendenciaCreateView(LoginRequiredMixin, PerfilRequiredMixin, View):
 
         ctx = {
             "professores": professores_pendentes,
-            "semestre_atual": _semestre_atual()
+            "semestre_atual": _semestre_atual(),
+            "modulo": _modulo(request),
         }
         ctx.update(build_window_lock_context(
             user,
@@ -456,9 +494,10 @@ class PendenciaLoteView(LoginRequiredMixin, PerfilRequiredMixin, View):
     def get(self, request):
         from apps.professors.models import Professor
         user = request.user
+        _modulo(request)  # ?modulo= vindo da lista: define Justificativas × Extracurricular
         ids_str = request.GET.get("ids", "")
         if not ids_str:
-            return redirect("extra_curricular:pendencia_list")
+            return redirect(_url_lista_modulo(request))
             
         prof_ids = [int(i) for i in ids_str.split(",") if i.isdigit()]
         professores = Professor.objects.filter(id__in=prof_ids)
@@ -560,6 +599,7 @@ class PendenciaDetailView(LoginRequiredMixin, PerfilRequiredMixin, DetailView):
         lic_items = list(object_.licencas.all())
 
         ctx.update({
+            "modulo": _modulo(self.request),
             "is_coordenador": self.request.user.perfil == "COORDENADOR_UNIDADE",
             "is_desup": self.request.user.perfil == "DESUP" or self.request.user.is_superuser,
             "tcc_items": tcc_items,
@@ -837,7 +877,7 @@ class DeletarItemLoteView(LoginRequiredMixin, PerfilRequiredMixin, View):
         model = self._map.get(tipo)
         if not model:
             messages.error(request, "Tipo inválido.")
-            return redirect("extra_curricular:pendencia_list")
+            return redirect(_url_lista_modulo(request))
         item = get_object_or_404(model, pk=item_pk)
         pendencia = item.pendencia
         user = request.user
@@ -913,7 +953,7 @@ class EnviarParaDesupLoteView(LoginRequiredMixin, PerfilRequiredMixin, View):
                 url_acao=f"{reverse('extra_curricular:pendencia_list')}?unidade_id={unidade.pk}&semestre={semestre}"
             )
             messages.success(request, f"{enviadas} pendência(s) enviada(s) para a DESUP.")
-            return redirect("extra_curricular:pendencia_list")
+            return redirect(_url_lista_modulo(request))
         messages.error(request, "Nenhuma pendência encontrada para envio.")
         ids_str = request.POST.get("ids", "")
         return redirect(f"{reverse_lazy('extra_curricular:pendencia_lote')}?ids={ids_str}")
@@ -1072,7 +1112,7 @@ class _AcaoRapidaDesupView(LoginRequiredMixin, PerfilRequiredMixin, View):
             require_https=request.is_secure(),
         ):
             return redirect(destino)
-        return redirect("extra_curricular:pendencia_list")
+        return redirect(_url_lista_modulo(request))
 
 
 def _zerar_aprovacao_item(item):

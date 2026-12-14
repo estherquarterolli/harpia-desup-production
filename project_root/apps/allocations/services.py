@@ -227,7 +227,16 @@ def definir_escolha(componente, unidade, valor, linha_id=None, usuario=None):
             raise AlocacaoError('Professor não encontrado.', status=404)
 
     if linha_id == NOVA_LINHA:
-        # Cada linha é uma turma do componente: a partir da segunda, só com a DESUP.
+        # Um componente tem um único professor por turma: uma nova linha é sempre a
+        # próxima turma (Turma 2, Turma 3...), nunca um 2º professor na mesma turma.
+        if componente.matriz.turma_unica:
+            raise AlocacaoError(
+                f'{nome}: cada turma tem um único professor. Para outra turma, use "Adicionar turma".',
+                status=409,
+            )
+        if linhas.count() >= MAX_TURMAS:
+            raise AlocacaoError(f'O limite é de {MAX_TURMAS} turmas por componente.', status=400)
+        # Da Ed. Infantil ao Ensino Médio, a partir da 2ª turma só com a DESUP.
         if eh_unidade(usuario) and linhas.count() >= limite_turmas_componente(componente, unidade):
             raise AlocacaoError(
                 f'{nome} já tem {linhas.count()} turma(s). '
@@ -264,11 +273,14 @@ def definir_escolha(componente, unidade, valor, linha_id=None, usuario=None):
         )
 
     aviso_area = _aviso_area_conhecimento(componente, docente)
+    nova_turma = linha.pk is None and linha_id == NOVA_LINHA
     linha.docente = docente
     linha.carga_horaria_contabilizada = carga_da_linha(componente)
     linha.compartilhado = componente.compartilhado
     linha.save()
     _sincronizar_carencia(linha)
+    if nova_turma:
+        _sincronizar_quantidade(componente, alocacao)
 
     recalcular_status(componente, alocacao)
 
@@ -300,8 +312,43 @@ def remover_linha(componente, unidade, linha_id):
             'Esta linha pertence a uma turma do CAP. Remova a turma para excluí-la.', status=409
         )
     linha.delete()
+    _sincronizar_quantidade(componente, alocacao)
     recalcular_status(componente, alocacao)
-    return f'Linha removida de {componente.nome_disciplina}.'
+    return f'Turma removida de {componente.nome_disciplina}.'
+
+
+def _sincronizar_quantidade(componente, alocacao):
+    """Quantidade de turmas = número de linhas (cada linha é uma turma)."""
+    qtd = max(1, _linhas(componente, alocacao).count())
+    if componente.quantidade_turmas != qtd:
+        componente.quantidade_turmas = qtd
+        componente.save(update_fields=['quantidade_turmas'])
+
+
+TURNOS_OFERTA = {'M': 'Manhã', 'T': 'Tarde', 'N': 'Noite'}
+
+
+@transaction.atomic
+def definir_turno_linha(componente, unidade, linha_id, turno):
+    """Oferece a turma do componente em outro turno (vazio = turno da matriz)."""
+    turno = (turno or '').strip().upper()
+    if turno and turno not in TURNOS_OFERTA:
+        raise AlocacaoError('Turno inválido.', status=400)
+    alocacao = buscar_alocacao_curricular(componente, unidade)
+    if alocacao is None:
+        raise AlocacaoError('Escolha o docente antes de mudar o turno.', status=400)
+    try:
+        linha = _linhas(componente, alocacao).select_for_update().get(pk=int(linha_id))
+    except (ValueError, TypeError, AlocacaoTurmaDocente.DoesNotExist):
+        raise AlocacaoError('Turma não encontrada.', status=404)
+    if turno == (componente.matriz.turno or ''):
+        turno = ''
+    linha.turno = turno
+    linha.save(update_fields=['turno', 'atualizado_em'])
+    nome = componente.nome_disciplina
+    if turno:
+        return f'{nome}: turma oferecida no turno da {TURNOS_OFERTA[turno].lower()}.', linha
+    return f'{nome}: turma no turno da matriz.', linha
 
 
 @transaction.atomic
@@ -658,7 +705,7 @@ def eh_unidade(usuario):
 
 def abertura_exige_autorizacao(matriz, unidade, etapa, usuario):
     """True quando a turma pedida seria a 2ª (ou mais) da etapa e quem pede é a unidade."""
-    if not eh_unidade(usuario):
+    if not eh_unidade(usuario) or not matriz.regras_modalidade.turma_extra_requer_desup:
         return False
     return turmas_por_etapa(matriz, unidade).get(etapa, 0) >= 1
 
@@ -666,12 +713,14 @@ def abertura_exige_autorizacao(matriz, unidade, etapa, usuario):
 def limite_turmas_componente(componente, unidade, semestre=None):
     """Quantas turmas a unidade pode ter no componente sem um novo pedido à DESUP.
 
-    Uma turma sempre; mais do que isso, só o que a DESUP aprovou (ou o que já
-    existia antes desta regra, para não travar alocações antigas).
+    Ed. Infantil ao Ensino Médio: uma turma sempre; mais do que isso, só o que a
+    DESUP aprovou (ou o que já existia antes desta regra). Ensino superior: sem trava.
     """
     from django.db.models import Max
     from apps.core.models import SolicitacaoProfessorExterno as Solicitacao
 
+    if not componente.regras_modalidade.turma_extra_requer_desup:
+        return MAX_TURMAS
     semestre = semestre or semestre_atual()
     aprovada = Solicitacao.objects.filter(
         tipo=Solicitacao.TipoChoices.TURMA,
@@ -728,7 +777,9 @@ def etapas_para_abertura(matriz, unidade, usuario):
             'etapa': etapa,
             'turmas': qtd,
             'pendente': etapa in pendentes,
-            'requer_autorizacao': not desup and qtd >= 1,
+            'requer_autorizacao': (
+                not desup and qtd >= 1 and matriz.regras_modalidade.turma_extra_requer_desup
+            ),
         })
     return itens
 
@@ -776,6 +827,43 @@ def solicitar_abertura_turma(matriz, unidade, etapa, justificativa, usuario):
     return solicitacao
 
 
+def pendencias_alocacao(matriz, unidade, semestre=None):
+    """Componentes oferecidos ainda pendentes (sem docente ou com carência) na unidade."""
+    from django.db.models import Prefetch
+    from apps.courses.models import MatrixComponent
+
+    linhas_qs = AlocacaoTurmaDocente.objects.filter(
+        alocacao_curricular__unidade=unidade,
+        alocacao_curricular__semestre=semestre or semestre_atual(),
+    )
+    componentes = MatrixComponent.objects.filter(matriz=matriz).prefetch_related(
+        Prefetch('alocacoes_turma_docente', queryset=linhas_qs, to_attr='linhas_carregadas')
+    )
+    return [c for c in componentes if componente_pendente(c, c.linhas_carregadas)]
+
+
+def alocacao_concluida(matriz, unidade, semestre=None):
+    """A grade de horários só pode ser montada com a alocação da matriz concluída.
+
+    Concluída = todo componente oferecido tem docente em todas as turmas; nas matrizes
+    de professor único por turma (Ed. Infantil, Anos Iniciais...), ao menos uma turma.
+    """
+    from apps.courses.models import ClassGroup, MatrixComponent
+
+    if unidade is None:
+        return False
+    if not MatrixComponent.objects.filter(matriz=matriz).exists():
+        return False
+    if pendencias_alocacao(matriz, unidade, semestre):
+        return False
+    if matriz.turma_unica:
+        return ClassGroup.objects.filter(
+            matriz_curricular=matriz, unidade=unidade,
+            ano_semestre=semestre or semestre_atual(),
+        ).exists()
+    return True
+
+
 @transaction.atomic
 def solicitar_turma_componente(componente, unidade, justificativa, usuario):
     """Pede à DESUP mais uma turma de um componente (ensino superior, anos finais…)."""
@@ -787,6 +875,11 @@ def solicitar_turma_componente(componente, unidade, justificativa, usuario):
         raise AlocacaoError('Explique à DESUP por que a nova turma é necessária.', status=400)
     if unidade is None or not componente.matriz.unidades.filter(pk=unidade.pk).exists():
         raise AlocacaoError('A unidade não oferece esta matriz.', status=400)
+    if not componente.regras_modalidade.turma_extra_requer_desup:
+        raise AlocacaoError(
+            'No ensino superior a nova turma não precisa da DESUP: use "Adicionar turma".',
+            status=400,
+        )
     semestre = semestre_atual()
     if componente.pk in componentes_com_pedido_pendente(unidade, [componente.pk], semestre):
         raise AlocacaoError(

@@ -366,3 +366,77 @@ class ListaPlanejamentoTests(BaseHorarios):
             self.assertNotIn(removida, html)
         for aba in ("'geral'", "'grade'", "'docentes'"):
             self.assertIn(aba, html)
+
+
+class BloqueioEGradeAlternativaTests(BaseHorarios):
+    """Grade só com a alocação concluída; grade alternativa para componentes com 2 turmas."""
+
+    def setUp(self):
+        super().setUp()
+        self.desup = get_user_model().objects.create_user(
+            'desup-alt@teste.local', 'senha-teste-123', perfil='DESUP',
+            dados_submetidos=True, forcar_troca_senha=False,
+        )
+        self.client.force_login(self.desup)
+        self.comp_a.refresh_from_db()
+        self.periodo = self.comp_a.periodo  # normalizado pelo model (ex.: "1º Período")
+        self.corpo = {'periodo': self.periodo, 'turma_id': None, 'rotulo': '', 'unidade_id': self.unidade.pk}
+
+    def post(self, nome, aulas, **extra):
+        corpo = dict(self.corpo, aulas=aulas, **extra)
+        return self.client.post(
+            reverse(f'horarios:{nome}', args=[self.matriz.pk]) + f'?unidade_id={self.unidade.pk}',
+            data=json.dumps(corpo), content_type='application/json',
+        )
+
+    def test_sem_alocacao_concluida_nao_cria_grade(self):
+        alloc_services.definir_escolha(self.comp_b, self.unidade, alloc_services.SEM_PROFESSOR)
+        self.assertFalse(services.grade_liberada(self.matriz, self.unidade))
+        resp = self.post('salvar', self.grade_completa())
+        self.assertEqual(resp.status_code, 409)
+        self.assertFalse(PlanejamentoHorario.objects.exists())
+        resp = self.client.get(
+            reverse('horarios:planejamento', args=[self.matriz.pk]) + f'?unidade_id={self.unidade.pk}'
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.context['bloqueada'])
+        self.assertFalse(resp.context['pode_editar'])
+
+    def test_com_alocacao_concluida_libera(self):
+        self.assertTrue(services.grade_liberada(self.matriz, self.unidade))
+        self.assertEqual(self.post('salvar', self.grade_completa()).status_code, 200)
+
+    def test_grade_alternativa_so_com_os_componentes_da_turma_2(self):
+        carga = services.CargaMatriz(self.matriz, self.unidade)
+        self.assertIsNone(services.proxima_alternativa(carga, self.periodo))
+        prof_c = self.professor(3)
+        alloc_services.definir_escolha(
+            self.comp_a, self.unidade, str(prof_c.pk), alloc_services.NOVA_LINHA, usuario=self.desup
+        )
+        resp = self.post('alternativa', [])
+        self.assertEqual(resp.status_code, 200)
+        plano = PlanejamentoHorario.objects.get(turma_rotulo='Turma 2')
+        carga = services.CargaMatriz(self.matriz, self.unidade)
+        comps = carga.componentes_da_grade(self.periodo, None, 'Turma 2')
+        self.assertEqual([c['id'] for c in comps], [self.comp_a.pk])
+        self.assertEqual(comps[0]['docentes'], [{'id': prof_c.pk, 'nome': prof_c.nome}])
+        self.assertIsNone(services.proxima_alternativa(carga, self.periodo))
+        dados = services.montar_dados(self.matriz, self.unidade)
+        self.assertTrue(any(p['alternativa'] for p in dados['planos']))
+        # a grade alternativa só aceita o componente da turma 2
+        aulas = [self.aula(self.comp_a, prof_c, 4, self.tempos[0]),
+                 self.aula(self.comp_b, self.prof_b, 4, self.tempos[1])]
+        self.assertEqual(self.post('salvar', aulas, rotulo='Turma 2').status_code, 200)
+        self.assertEqual(list(plano.aulas.values_list('componente_matriz_id', flat=True)), [self.comp_a.pk])
+        self.assertEqual(self.post('alternativa_excluir', [], rotulo='Turma 2').status_code, 200)
+        self.assertFalse(PlanejamentoHorario.objects.filter(turma_rotulo='Turma 2').exists())
+
+    def test_sem_segunda_turma_nao_cria_alternativa(self):
+        self.assertEqual(self.post('alternativa', []).status_code, 409)
+
+    def test_turma_em_outro_turno_aparece_na_grade(self):
+        linha = self.comp_a.alocacoes_turma_docente.get()
+        alloc_services.definir_turno_linha(self.comp_a, self.unidade, linha.pk, 'T')
+        carga = services.CargaMatriz(self.matriz, self.unidade)
+        comp = next(c for c in carga.componentes_da_grade(self.periodo) if c['id'] == self.comp_a.pk)
+        self.assertEqual(comp['outro_turno'], 'Tarde')

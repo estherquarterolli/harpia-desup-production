@@ -177,6 +177,7 @@
 {{ modo_inicial|json_script:"hz-modo" }}
 {{ plano_inicial|json_script:"hz-plano" }}
 {{ unidade_id|json_script:"hz-unidade" }}
+{{ bloqueada|json_script:"hz-bloq" }}
 {% endblock %}
 
 {% block extra_js %}
@@ -187,7 +188,8 @@
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var lerJson = function (id) { return JSON.parse($(id).textContent); };
   var D = lerJson('#hz-dados'), URLS = lerJson('#hz-urls'), PODE = lerJson('#hz-pode'),
-      UNID = lerJson('#hz-unidade'), MODO0 = lerJson('#hz-modo'), PLANO0 = lerJson('#hz-plano');
+      UNID = lerJson('#hz-unidade'), MODO0 = lerJson('#hz-modo'), PLANO0 = lerJson('#hz-plano'),
+      BLOQ = lerJson('#hz-bloq');
   var root = $('#hz'), corpo = $('#hz-corpo');
   var esc = function (s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -416,7 +418,8 @@
     var m = D.matriz;
     $('#hz-titulo').textContent = m.nome || 'Matriz';
     $('#hz-chips').innerHTML =
-      '<span class="hz-chip">' + esc(m.eixo_nome) + '</span><span class="hz-chip">' + esc(m.turno_nome || 'Sem turno') + '</span>' +
+      '<span class="hz-chip" style="background:' + esc(m.eixo_fundo) + ';color:' + esc(m.eixo_cor) + ';border:1px solid ' + esc(m.eixo_cor) + '"><i class="ph ' + esc(m.eixo_icone) + '" aria-hidden="true"></i>' + esc(m.eixo_nome) + (m.subeixo ? ' · ' + esc(m.subeixo) : '') + '</span>' +
+      '<span class="hz-chip"><i class="ph ph-clock" aria-hidden="true"></i>' + esc(m.turno_nome || 'Sem turno') + '</span>' +
       '<span class="hz-chip cz">' + esc(m.periodo_letivo) + '</span>';
     $('#hz-tabs').innerHTML = MODOS.map(function (m2) {
       return '<button type="button" role="tab" class="hz-tab" data-modo="' + m2[0] + '" aria-selected="' + (S.modo === m2[0]) + '"><i class="ph ' + m2[2] + '" aria-hidden="true"></i> ' + m2[1] + '</button>';
@@ -429,6 +432,13 @@
     $('#hz-exp-xlsx-n').href = URLS.xlsx_matriz; $('#hz-exp-pdf-n').href = URLS.imprimir_matriz;
   }
   function render() {
+    if (BLOQ) {
+      renderTopo();
+      $('#hz-tabs').hidden = true;
+      corpo.innerHTML = '<div class="hz-lista hz-vazio"><i class="ph ph-lock-simple" style="font-size:34px" aria-hidden="true"></i><p><b>Conclua a alocação para montar a grade.</b></p>' +
+        '<a class="hz-btn pri" href="' + esc(URLS.alocacao) + '"><i class="ph ph-calendar-check" aria-hidden="true"></i> Alocação</a></div>';
+      return;
+    }
     if (!CHAVES.length) {
       corpo.innerHTML = '<div class="hz-lista hz-vazio"><i class="ph ph-calendar-x" style="font-size:34px"></i><p><b>Esta matriz ainda não tem componentes com período definido.</b><br>Cadastre os componentes e o período de cada um na matriz para planejar os horários.</p></div>';
       renderTopo(); return;
@@ -501,7 +511,9 @@
     lista.forEach(function (p) { if (!porPeriodo[p.periodo]) { porPeriodo[p.periodo] = []; grupos.push(p.periodo); } porPeriodo[p.periodo].push(p); });
     grupos.forEach(function (per) {
       var itens = porPeriodo[per];
-      h += '<div class="hz-periodo"><h3>' + esc(per) + '</h3><span>' + itens.length + ' turma' + (itens.length === 1 ? '' : 's') + '</span></div>';
+      var alt = (D.alternativas || {})[per];
+      h += '<div class="hz-periodo"><h3>' + esc(per) + '</h3><span>' + itens.length + ' grade' + (itens.length === 1 ? '' : 's') + '</span>' +
+        (alt && PODE ? '<button type="button" class="hz-btn sm" data-acao="alt-criar" data-periodo="' + esc(per) + '" title="Grade da turma ' + alt + ' (componentes com mais de uma turma)"><i class="ph ph-copy-simple" aria-hidden="true"></i> Grade alternativa</button>' : '') + '</div>';
       h += '<div class="hz-cards">' + itens.map(cardGeral).join('') + '</div>';
     });
     return h;
@@ -512,12 +524,14 @@
     var acao2 = p.status === 'FINALIZADO'
       ? '<button type="button" class="hz-btn" data-acao-plano="reabrir" data-plano="' + esc(p.key) + '"' + (PODE ? '' : ' disabled') + '><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i> Reabrir</button>'
       : (podeFinalizar ? '<button type="button" class="hz-btn ok" data-acao-plano="finalizar" data-plano="' + esc(p.key) + '"><i class="ph ph-check-circle" aria-hidden="true"></i> Finalizar</button>' : '');
-    return '<article class="hz-card' + (p.status === 'FINALIZADO' ? ' fin' : '') + '"><div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start"><h3>' + esc(tituloPlano(p)) + '</h3>' + chipStatus(p) + '</div>' +
+    var excluirAlt = p.meta.alternativa && PODE
+      ? '<button type="button" class="hz-btn" data-acao="alt-excluir" data-plano="' + esc(p.key) + '" title="Excluir grade alternativa" aria-label="Excluir grade alternativa"><i class="ph ph-trash" aria-hidden="true"></i></button>' : '';
+    return '<article class="hz-card' + (p.status === 'FINALIZADO' ? ' fin' : '') + '"><div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start"><h3>' + (p.meta.alternativa ? '<i class="ph ph-copy-simple" aria-hidden="true"></i> ' : '') + esc(tituloPlano(p)) + '</h3>' + chipStatus(p) + '</div>' +
       miniGrade(p) +
       '<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--mut)"><span><b style="color:var(--tx)">' + r.distribuidos + '</b>/' + r.previstos + ' tempos</span><b style="color:var(--tx)">' + r.percentual + '%</b></div>' +
       '<div class="hz-prog' + (r.percentual >= 100 ? ' ok' : '') + '" role="progressbar" aria-label="Tempos distribuídos" aria-valuenow="' + r.percentual + '" aria-valuemin="0" aria-valuemax="100"><i style="width:' + Math.min(r.percentual, 100) + '%"></i></div>' +
       (chipConflitos(p) ? '<div>' + chipConflitos(p) + '</div>' : '') +
-      '<div class="hz-card-acoes"><button type="button" class="hz-btn pri" data-abrir="' + esc(p.key) + '"><i class="ph ph-pencil-simple" aria-hidden="true"></i> Abrir grade</button>' + acao2 + '</div></article>';
+      '<div class="hz-card-acoes"><button type="button" class="hz-btn pri" data-abrir="' + esc(p.key) + '"><i class="ph ph-pencil-simple" aria-hidden="true"></i> Abrir grade</button>' + acao2 + excluirAlt + '</div></article>';
   }
 
   // ---- Grade semanal
@@ -544,6 +558,8 @@
     }).join('') : '<span class="hz-chip am">Sem professor</span>';
     return '<div class="hz-comp' + (c.obrigatorio ? '' : ' opt') + (rest <= 0 ? ' completo' : '') + (S.sel && S.sel.c === c.id ? ' sel' : '') + '" draggable="true" tabindex="0" role="button" data-comp="' + c.id + '" aria-label="' + esc(c.nome + ': ' + n + ' de ' + c.previstos + ' tempos alocados') + '" style="border-left-color:' + cc.bd + '">' +
       '<div class="nome">' + esc(c.nome) + '</div>' +
+      (c.outro_turno || c.turmas > 1 ? '<div class="meta">' + (c.turmas > 1 ? '<span class="hz-chip"><i class="ph ph-users-three" aria-hidden="true"></i>' + c.turmas + ' turmas</span>' : '') +
+        (c.outro_turno ? '<span class="hz-chip am"><i class="ph ph-clock" aria-hidden="true"></i>' + esc(c.outro_turno) + '</span>' : '') + '</div>' : '') +
       '<div class="meta">' + docs + '</div>' +
       '<div class="meta" style="margin-top:5px;justify-content:space-between"><b style="color:' + (rest < 0 ? 'var(--er)' : (rest === 0 ? 'var(--ok)' : 'inherit')) + '">' + n + '/' + c.previstos + ' tempos</b><span>' + (rest >= 0 ? 'restam ' + rest : 'excede ' + (-rest)) + '</span></div>' +
       '<div class="hz-prog' + (rest === 0 ? ' ok' : '') + '" style="margin-top:4px"><i style="width:' + Math.min(100, c.previstos ? 100 * n / c.previstos : 0) + '%"></i></div></div>';
@@ -695,6 +711,21 @@
     if (cel2 && S.modo === 'grade' && S.sel) { clicarCelula(cel2); return; }
     var ac = t.closest('[data-acao]'); if (!ac) return;
     var a = ac.getAttribute('data-acao'), p2 = plano();
+    if (a === 'alt-criar') {
+      ac.disabled = true;
+      post(URLS.alternativa, { periodo: ac.getAttribute('data-periodo') }).then(function (j) {
+        window.location.href = window.location.pathname + '?unidade_id=' + encodeURIComponent(UNID) + '&modo=grade&plano=' + encodeURIComponent(j.chave);
+      }).catch(function (err) { ac.disabled = false; toast(err.message, 'er'); });
+      return;
+    }
+    if (a === 'alt-excluir') {
+      var pa = P[ac.getAttribute('data-plano')]; if (!pa) return;
+      if (!window.confirm('Excluir a grade ' + rotuloPlano(pa) + '?')) return;
+      post(URLS.alternativa_excluir, ident(pa)).then(function () {
+        window.location.href = window.location.pathname + '?unidade_id=' + encodeURIComponent(UNID);
+      }).catch(function (err) { toast(err.message, 'er'); });
+      return;
+    }
     if (a === 'desfazer') desfazer(p2, false); else if (a === 'refazer') desfazer(p2, true);
     else if (a === 'salvar') salvar(p2, true); else if (a === 'finalizar') finalizar(p2); else if (a === 'reabrir') reabrir(p2);
     else if (a === 'painel') { S.painel = !S.painel; gravarPref('painel', S.painel ? 'aberto' : 'fechado'); render(); }

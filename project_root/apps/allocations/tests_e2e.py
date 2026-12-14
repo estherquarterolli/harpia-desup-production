@@ -204,12 +204,16 @@ class JornadaAlocacaoCurricularE2ETests(AlocacaoE2EBase):
     def test_jornada_completa_coordenador_aloca_marca_sem_professor_e_nao_oferecida(self):
         self.client.force_login(self.coord_a)
 
-        # 1) A unidade abre a tela e vê SOMENTE a matriz vigente da sua unidade.
-        resposta = self.client.get(self.url_tela)
-        self.assertEqual(resposta.status_code, 200)
-        matrizes = [item['matriz'] for item in resposta.context['matrizes_data']]
+        # 1) A unidade abre a tela e vê SOMENTE a matriz vigente da sua unidade na grade.
+        resposta_grade = self.client.get(self.url_tela)
+        self.assertEqual(resposta_grade.status_code, 200)
+        matrizes = [card['matriz'] for card in resposta_grade.context['matrizes_cards']]
         self.assertEqual(matrizes, [self.matriz_a])
         self.assertNotIn(self.matriz_b, matrizes)
+
+        # Ao clicar na matriz, abre a alocação dos componentes daquele turno.
+        resposta = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
+        self.assertEqual(resposta.status_code, 200)
         self.assertContains(resposta, 'Algoritmos')
         self.assertContains(resposta, 'Banco de Dados')
         # Nenhum componente alocado ainda: 3 sem docente.
@@ -260,7 +264,7 @@ class JornadaAlocacaoCurricularE2ETests(AlocacaoE2EBase):
 
         # 5) Confere os estados na tela: só o SEM_PROFESSOR conta como pendência
         #    (NÃO OFERECIDA é excluída da contagem).
-        resposta = self.client.get(self.url_tela)
+        resposta = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
         self.assertEqual(resposta.context['componentes_sem_docente'], 1)
         self.assertFalse(resposta.context['alocacao_curricular_preenchida'])
 
@@ -269,7 +273,7 @@ class JornadaAlocacaoCurricularE2ETests(AlocacaoE2EBase):
             self._url_alocar(self.comp_banco),
             {'docente_id': self.prof_a2.pk},
         )
-        resposta = self.client.get(self.url_tela)
+        resposta = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
         self.assertEqual(resposta.context['componentes_sem_docente'], 0)
         self.assertTrue(resposta.context['alocacao_curricular_preenchida'])
 
@@ -293,14 +297,14 @@ class JornadaAlocacaoCurricularE2ETests(AlocacaoE2EBase):
     def test_desup_escolhe_unidade_antes_de_carregar_matrizes(self):
         self.client.force_login(self.desup)
 
-        resposta = self.client.get(self.url_tela)
+        resposta = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
 
         self.assertEqual(resposta.status_code, 200)
         self.assertEqual(resposta.context['matrizes_data'], [])
         self.assertContains(resposta, 'Selecione uma Unidade')
 
         resposta = self.client.get(self.url_tela, {'unidade_id': self.unidade_a.pk})
-        matrizes = [item['matriz'] for item in resposta.context['matrizes_data']]
+        matrizes = [card['matriz'] for card in resposta.context['matrizes_cards']]
         self.assertEqual(matrizes, [self.matriz_a])
         self.assertNotIn(self.matriz_b, matrizes)
 
@@ -309,7 +313,7 @@ class JornadaAlocacaoCurricularE2ETests(AlocacaoE2EBase):
         self.matriz_a.save()
         self.client.force_login(self.coord_a)
 
-        resposta = self.client.get(self.url_tela)
+        resposta = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
 
         self.assertEqual(resposta.context['matrizes_data'], [])
         self.assertContains(resposta, 'Nenhuma Matriz Encontrada')
@@ -552,7 +556,7 @@ class AprovarAlocacaoUnidadeE2ETests(AlocacaoE2EBase):
 
         # Coordenador de unidade não recebe o botão de aprovação.
         self.client.force_login(self.coord_a)
-        resposta = self.client.get(self.url_tela)
+        resposta = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
         self.assertNotContains(resposta, self.url_aprovar)
 
     def test_aprovar_unidade_com_matriz_sem_turno_nao_deve_estourar(self):
@@ -747,7 +751,7 @@ class JanelaEntregaAlocacaoE2ETests(AlocacaoE2EBase):
 
     def test_tela_sinaliza_janela_fechada_para_a_unidade_e_aberta_para_a_desup(self):
         self.client.force_login(self.coord_a)
-        resposta = self.client.get(self.url_tela)
+        resposta = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
         self.assertTrue(resposta.context['window_fechada'])
         self.assertEqual(resposta.context['window_area_label'], 'Alocação')
 
@@ -789,7 +793,7 @@ class IsolamentoUnidadeAlocacaoE2ETests(AlocacaoE2EBase):
         self.coord_a.save()
         self.client.force_login(self.coord_a)
 
-        resposta = self.client.get(self.url_tela)
+        resposta = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
         self.assertEqual(resposta.status_code, 200)
         self.assertNotIn('matrizes_data', resposta.context)
 
@@ -819,14 +823,14 @@ class PerfisAcessoAlocacaoE2ETests(AlocacaoE2EBase):
         for usuario in (self.coord_a, self.desup):
             with self.subTest(perfil=usuario.perfil):
                 self.client.force_login(usuario)
-                resposta = self.client.get(self.url_tela)
+                resposta = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
                 self.assertEqual(resposta.status_code, 200)
                 self.assertTemplateUsed(resposta, 'allocations/alloc_curricular.html')
 
     def test_perfil_admin_ti_e_redirecionado_para_o_admin_do_django(self):
         self.client.force_login(self.admin_ti)
 
-        resposta = self.client.get(self.url_tela)
+        resposta = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
 
         self.assertEqual(resposta.status_code, 302)
         self.assertEqual(resposta['Location'], '/admin/')
@@ -853,7 +857,7 @@ class PerfisAcessoAlocacaoE2ETests(AlocacaoE2EBase):
         self.assertEqual(resposta['HX-Redirect'], '/admin/')
 
     def test_anonimo_vai_para_o_login(self):
-        resposta = self.client.get(self.url_tela)
+        resposta = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
 
         self.assertEqual(resposta.status_code, 302)
         self.assertIn(reverse('login'), resposta['Location'])
@@ -882,7 +886,7 @@ class MultiplasMatrizesVigentesE2ETests(AlocacaoE2EBase):
 
         resposta = self.client.get(self.url_tela)
 
-        matrizes = [item['matriz'] for item in resposta.context['matrizes_data']]
+        matrizes = [card['matriz'] for card in resposta.context['matrizes_cards']]
         self.assertCountEqual(matrizes, [self.matriz_a, self.matriz_a_noite])
         # 3 componentes da matriz da manhã + 1 da noite.
         self.assertEqual(resposta.context['componentes_sem_docente'], 4)
@@ -986,7 +990,7 @@ class LinhasDeDocenteETurmasE2ETests(AlocacaoE2EBase):
         self.assertEqual(resposta.status_code, 200)
         self.assertEqual(self._linhas(self.comp_algoritmos).get().docente_id, self.prof_a1.pk)
         self.assertFalse(Carencia.objects.filter(alocacao_turma_docente__componente_matriz=self.comp_algoritmos).exclude(status=Carencia.StatusChoices.RESOLVIDA).exists())
-        pagina = self.client.get(self.url_tela)
+        pagina = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
         self.assertContains(pagina, 'data-current-readaptado="1"')
         self.assertContains(pagina, 'class="ac-readaptado')
 
@@ -1130,7 +1134,7 @@ class LinhasDeDocenteETurmasE2ETests(AlocacaoE2EBase):
         self.comp_banco.save(update_fields=['quantidade_turmas'])
         self.client.force_login(self.coord_a)
 
-        resposta = self.client.get(self.url_tela)
+        resposta = self.client.get(self.url_tela, {'matriz_id': self.matriz_a.pk})
 
         self.assertContains(resposta, 'Turmas</th>')
         self.assertContains(resposta, 'class="ac-turmas-valor text-sm font-bold text-slate-700">4</span>')

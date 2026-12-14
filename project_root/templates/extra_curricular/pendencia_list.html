@@ -49,8 +49,8 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
           <i class="ph ph-magnifying-glass pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-lg text-slate-400"></i>
         </div>
         {% if not is_desup %}
-        <a href="{% url 'extra_curricular:pendencia_create' %}" class="extra-action extra-action-new">
-          <i class="ph ph-plus-circle" aria-hidden="true"></i> Registrar nova justificativa
+        <a href="{% url 'extra_curricular:pendencia_create' %}?modulo={{ modulo }}" class="extra-action extra-action-new">
+          <i class="ph ph-plus-circle" aria-hidden="true"></i> {% if modo_justificativas %}Nova justificativa{% else %}Novo registro{% endif %}
         </a>
         {% endif %}
         <button type="button" data-extra-filter-open onclick="abrirFiltrosExtra()"
@@ -118,11 +118,14 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
                 <select id="filter-justificativa" name="justificativa"
                   class="w-full appearance-none rounded-xl border border-slate-200 bg-white px-4 py-2.5 pr-10 text-sm font-semibold text-[#025c9f] outline-none focus:ring-2 focus:ring-blue-100">
                   <option value="">Todos os tipos</option>
+                  {% if modo_justificativas %}
+                  <option value="reducao" {% if justificativa_filtro == 'reducao' %}selected{% endif %}>Redução de CH</option>
+                  <option value="licenca" {% if justificativa_filtro == 'licenca' %}selected{% endif %}>Licença</option>
+                  {% else %}
                   <option value="tcc" {% if justificativa_filtro == 'tcc' %}selected{% endif %}>Orientação de TCC</option>
                   <option value="extensao" {% if justificativa_filtro == 'extensao' %}selected{% endif %}>Atividade extensionista</option>
-                  <option value="reducao" {% if justificativa_filtro == 'reducao' %}selected{% endif %}>Redução de CH</option>
-                  <option value="licenca" {% if justificativa_filtro == 'licenca' %}selected{% endif %}>Licença (médica, sindical ou outra)</option>
                   {% if not is_desup %}<option value="sem_registro" {% if justificativa_filtro == 'sem_registro' %}selected{% endif %}>Sem registro</option>{% endif %}
+                  {% endif %}
                 </select>
                 <i class="ph ph-caret-down pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[#025c9f]"></i>
               </div>
@@ -189,8 +192,7 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
   <div class="mt-4 flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white py-16 text-center">
     <i class="ph ph-check-circle mb-3 text-5xl text-emerald-300"></i>
     {% if modo_justificativas %}
-      <p class="text-sm font-bold text-slate-600">Nenhuma justificativa enviada em {{ semestre }}</p>
-      <p class="mt-1 text-xs text-slate-400">As justificativas enviadas para análise aparecerão aqui.</p>
+      <p class="text-sm font-bold text-slate-600">Nenhuma redução de CH ou licença em {{ semestre }}</p>
     {% elif is_desup %}
       {% if aba_ativa == 'reprovados' %}
       <p class="text-sm font-bold text-slate-600">Nenhuma justificativa reprovada em {{ semestre }}</p>
@@ -221,7 +223,7 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
           <i class="ph ph-list-checks text-lg" aria-hidden="true"></i>
         </span>
         <h3 class="text-sm font-black text-[#0b2a5b]">
-          {% if modo_justificativas %}Justificativas enviadas
+          {% if modo_justificativas %}Redução de CH e licenças
           {% elif is_desup and aba_ativa == 'reprovados' %}Justificativas reprovadas
           {% elif is_desup and aba_ativa == 'aprovados' %}Justificativas aprovadas
           {% elif is_desup %}Pendentes de análise
@@ -309,7 +311,7 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
                 {% endif %}
                 <div>
                   {% if item.pendencia %}
-                  <a href="{% url 'extra_curricular:pendencia_detail' pk=item.pendencia.pk %}"
+                  <a href="{% url 'extra_curricular:pendencia_detail' pk=item.pendencia.pk %}?modulo={{ modulo }}"
                      class="text-sm font-black text-[#025c9f] hover:text-[#025c9f] hover:underline">
                     {{ item.professor.nome }}
                   </a>

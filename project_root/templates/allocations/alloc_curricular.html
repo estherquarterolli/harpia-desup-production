@@ -100,7 +100,11 @@
     .ah-eixos{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,340px));gap:1rem;align-items:start}
     .ah-root[data-modo="lista"] .ah-eixos{grid-template-columns:1fr}
     .ah-eixo{background:#fff;border:1px solid #e2e8f0;border-radius:1rem;box-shadow:0 1px 2px rgba(15,23,42,.05);overflow:hidden}
-    .ah-eixo-cab{display:flex;align-items:center;box-sizing:border-box;height:3.9rem;padding:.6rem 1rem;background:var(--ah-azul);color:#fff}
+    .ah-eixo-cab{display:flex;align-items:center;box-sizing:border-box;height:3.9rem;padding:.6rem 1rem;background:var(--eixo,var(--ah-azul));color:#fff}
+    .ah-eixo .ah-card{border-top:3px solid var(--eixo,#e2e8f0)}
+    .ah-subeixo{display:inline-flex;align-items:center;gap:.25rem;border-radius:.4rem;padding:.05rem .45rem;font-size:.62rem;font-weight:900;background:var(--eixo-bg,#f1f5f9);color:var(--eixo,#475569);border:1px solid currentColor}
+    .ah-acts .ah-a.off{background:#f8fafc;color:#94a3b8;border-color:#e2e8f0;cursor:not-allowed}
+    .ah-p.off{pointer-events:none;opacity:.6}
     .ah-eixo-cab h3{font-size:1rem;font-weight:900;line-height:1.2;display:flex;align-items:center;gap:.5rem;margin:0;min-width:0}
     .ah-eixo-cab h3 span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
     .ah-eixo-corpo{padding:.9rem}
@@ -192,9 +196,9 @@
 
     <div class="ah-eixos">
     {% for g in grupos_cards %}
-    <section class="ah-eixo" data-eixo="{{ g.codigo }}" aria-label="{{ g.nome }}">
+    <section class="ah-eixo" data-eixo="{{ g.codigo }}" aria-label="{{ g.nome }}" style="--eixo:{{ g.cor }};--eixo-bg:{{ g.fundo }}">
       <div class="ah-eixo-cab">
-        <h3 title="{{ g.nome }}"><i class="ph {% if g.codigo == 'SUPERIOR' %}ph-graduation-cap{% else %}ph-student{% endif %} text-xl" aria-hidden="true"></i><span>{{ g.nome }}</span></h3>
+        <h3 title="{{ g.nome }}"><i class="ph {{ g.icone }} text-xl" aria-hidden="true"></i><span>{{ g.nome }}</span></h3>
       </div>
       <div class="ah-eixo-corpo" id="ah-corpo-{{ g.codigo }}">
         <div class="ah-grid">
@@ -210,6 +214,7 @@
               <p class="ah-mod" title="{{ card.modalidade_nome }}">{{ card.modalidade_nome }}</p>
               <div class="ah-sub">
                 <span class="ah-turno {{ card.matriz.turno }}"><i class="ph ph-clock" aria-hidden="true"></i> {{ card.turno_display }}</span>
+                {% if card.subeixo %}<span class="ah-subeixo"><i class="ph ph-house-line" aria-hidden="true"></i>{{ card.subeixo }}</span>{% endif %}
                 {% if card.matriz.curso %}<span class="ah-sigla">{{ card.matriz.curso.sigla }}</span>{% endif %}
               </div>
             </div>
@@ -225,13 +230,17 @@
             </div>
             <div class="ah-acts">
               <a class="ah-a pri" href="?unidade_id={{ unidade_selecionada_id }}&matriz_id={{ card.matriz.id }}"><i class="ph ph-calendar-check" aria-hidden="true"></i>Alocação</a>
-              <a class="ah-a sec" href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&de=alocacao" title="Planejamento de horário desta matriz"><i class="ph ph-calendar-dots" aria-hidden="true"></i>Horários</a>
+{% if card.alocacao_concluida %}
+              <a class="ah-a sec" href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&de=alocacao" title="Grade de horários"><i class="ph ph-calendar-dots" aria-hidden="true"></i>Horários</a>
+              {% else %}
+              <span class="ah-a sec off" title="Conclua a alocação para montar a grade" aria-disabled="true"><i class="ph ph-lock-simple" aria-hidden="true"></i>Horários</span>
+              {% endif %}
             </div>
             <div class="ah-per" aria-label="Períodos de {{ card.nome_exibicao }}">
               {% for p in card.periodos %}
-              <a class="ah-p {% if p.pendentes %}pend{% else %}ok{% endif %}"
-                 href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&de=alocacao&plano={{ p.periodo|urlencode }}"
-                 title="{{ p.rotulo }}: {{ p.preenchidos }}/{{ p.total }} componentes{% if p.pendentes %} · {{ p.pendentes }} pendente(s){% endif %} — abrir planejamento de horário">
+              <a class="ah-p {% if p.pendentes %}pend{% else %}ok{% endif %}{% if not card.alocacao_concluida %} off{% endif %}"
+                 {% if card.alocacao_concluida %}href="{% url 'horarios:planejamento' card.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&de=alocacao&plano={{ p.periodo|urlencode }}"{% endif %}
+                 title="{{ p.rotulo }}: {{ p.preenchidos }}/{{ p.total }}">
                 {% if p.periodo.isdigit %}{{ p.rotulo }}º{% else %}{{ p.rotulo }}{% endif %}
                 <span>{{ p.preenchidos }}/{{ p.total }}</span>
               </a>
@@ -271,15 +280,23 @@
         <h2>
           <span class="ac-cab-titulo">{{ item.matriz.nome|default:item.matriz.curso.sigla }}</span>
           {% if item.matriz.curso %}<span class="ac-cab-sigla">{{ item.matriz.curso.sigla }}</span>{% endif %}
-          {% if item.matriz.turno %}<span class="ac-cab-turno">{{ item.matriz.get_turno_display }}</span>{% endif %}
+          {% if item.matriz.turno %}<span class="ac-cab-turno"><i class="ph ph-clock" aria-hidden="true"></i> {{ item.matriz.get_turno_display }}</span>{% endif %}
+          <span class="ac-cab-eixo" style="--eixo:{{ item.eixo.cor }};--eixo-bg:{{ item.eixo.fundo }}"><i class="ph {{ item.eixo.icone }}" aria-hidden="true"></i> {{ item.eixo.nome }}{% if item.eixo.subeixo %} · {{ item.eixo.subeixo }}{% endif %}</span>
         </h2>
       </div>
       <div class="ac-cab-acoes">
+        {% if item.alocacao_concluida %}
         <a href="{% url 'horarios:planejamento' item.matriz.id %}?unidade_id={{ unidade_selecionada_id }}&de=alocacao_matriz"
-           class="ac-cab-btn" title="Planejar os horários desta matriz (grade semanal)">
+           class="ac-cab-btn" title="Grade de horários">
           <i class="ph ph-calendar-dots" aria-hidden="true"></i>
-          Planejamento de horário
+          Horários
         </a>
+        {% else %}
+        <span class="ac-cab-btn off" aria-disabled="true" title="Conclua a alocação para montar a grade">
+          <i class="ph ph-lock-simple" aria-hidden="true"></i>
+          Horários
+        </span>
+        {% endif %}
         {% if user.perfil != 'DESUP' and not window_fechada %}
         <button type="button" id="saveAllocBtn" onclick="openAllocSavedModal()" class="ac-cab-btn pri">
           <i class="ph ph-floppy-disk" id="saveAllocIcon" aria-hidden="true"></i>
@@ -307,6 +324,17 @@
       .ac-cab-btn.pri:hover{background:#153e70}
       .ac-cab-btn.pri.bg-green-700{background:#15803d;border-color:#15803d}
       .ac-cab-btn i{font-size:1.05rem}
+      .ac-cab-btn.off{color:#94a3b8;border-color:#e2e8f0;background:#f8fafc;cursor:not-allowed}
+      .ac-cab-eixo{display:inline-flex;align-items:center;gap:.25rem;border-radius:.45rem;padding:.08rem .5rem;font-size:.7rem;font-weight:800;background:var(--eixo-bg);color:var(--eixo);border:1px solid var(--eixo)}
+      .ac-tnum{flex-shrink:0;margin-top:.3rem;min-width:1.7rem;text-align:center;border-radius:.4rem;padding:.1rem .3rem;font-size:.65rem;font-weight:900;background:#eff6ff;color:#025c9f;border:1px solid #bfdbfe}
+      .ac-turno-wrap{position:relative;flex-shrink:0}
+      .ac-turno-btn{margin-top:.15rem;display:inline-flex;align-items:center;gap:.2rem;height:1.9rem;border-radius:.45rem;border:1px solid #e2e8f0;background:#fff;color:#64748b;padding:0 .4rem;font-size:.68rem;font-weight:800;cursor:pointer}
+      .ac-turno-btn:hover{border-color:#025c9f;color:#025c9f}
+      .ac-turno-btn.on{background:#fef3c7;border-color:#f59e0b;color:#92400e}
+      .ac-turno-menu{position:absolute;right:0;top:100%;z-index:60;margin-top:.25rem;background:#fff;border:1px solid #e2e8f0;border-radius:.6rem;box-shadow:0 8px 24px rgba(15,23,42,.15);padding:.25rem;min-width:9rem}
+      .ac-turno-menu button{display:flex;width:100%;align-items:center;gap:.4rem;border:0;background:transparent;padding:.4rem .55rem;border-radius:.4rem;font-size:.78rem;font-weight:700;color:#334155;cursor:pointer;text-align:left}
+      .ac-turno-menu button:hover{background:#eff6ff}
+      .ac-turno-menu button[aria-checked="true"]{color:#025c9f}
       @media (max-width:640px){.ac-cab-acoes{width:100%}.ac-cab-btn{flex:1 1 auto;justify-content:center}}
     </style>
 
@@ -352,11 +380,7 @@
     {# CAP com professor único: uma turma por etapa, com um(a) regente que assume toda a regência. #}
     <div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden overflow-x-auto mb-4">
       <div class="px-4 py-3 bg-slate-50 border-b border-slate-100">
-        <p class="text-sm font-black text-[#025c9f] uppercase tracking-wide">Turmas e regentes</p>
-        <p class="text-xs text-slate-500 mt-0.5">
-          Cada turma tem um(a) professor(a) regente, que assume os componentes da regência e completa a carga em sala
-          (24h). Componentes de professor específico (Arte, Educação Física, Inglês) são alocados na tabela abaixo.
-        </p>
+        <p class="text-sm font-black text-[#025c9f] uppercase tracking-wide flex items-center gap-2"><i class="ph ph-users-three" aria-hidden="true"></i>Turmas e regentes</p>
       </div>
       <table class="w-full text-left border-collapse whitespace-nowrap min-w-max stack-table">
         <thead class="bg-[#025c9f] text-white">
@@ -397,7 +421,7 @@
           {% empty %}
           <tr>
             <td colspan="4" class="px-6 py-8 text-center text-sm text-slate-400">
-              Nenhuma turma criada neste semestre. Adicione uma turma por etapa abaixo.
+              <i class="ph ph-users-three" aria-hidden="true"></i> Nenhuma turma.
             </td>
           </tr>
           {% endfor %}
@@ -405,10 +429,10 @@
       </table>
       {% if user.perfil == 'DESUP' or user.perfil == 'COORDENADOR_UNIDADE' %}
       <div class="ac-add-turmas">
-        <span class="ac-add-rotulo">Adicionar turma:</span>
+        <span class="ac-add-rotulo"><i class="ph ph-plus-circle" aria-hidden="true"></i> Turma</span>
         {% for e in item.etapas_abertura %}
         {% if e.pendente %}
-        <span class="ac-etapa-btn aguardando" title="Pedido de nova turma de {{ e.etapa }} aguardando a DESUP">
+        <span class="ac-etapa-btn aguardando" title="Aguardando a DESUP">
           <i class="ph ph-hourglass" aria-hidden="true"></i> {{ e.etapa }}
           <span class="ac-etapa-tag">Aguardando DESUP</span>
         </span>
@@ -416,26 +440,18 @@
         <button type="button" class="ac-turma-acao ac-etapa-btn{% if e.requer_autorizacao %} autorizacao{% endif %}"
                 data-url="{% url 'criar_turma_cap' pk=item.matriz.id %}" data-etapa="{{ e.etapa }}"
                 {% if e.requer_autorizacao %}data-requer-autorizacao="true" data-turmas="{{ e.turmas }}"
-                title="{{ e.etapa }} já tem {{ e.turmas }} turma{{ e.turmas|pluralize }}. A próxima precisa de autorização da DESUP."{% endif %}
+                title="Pedir à DESUP"{% endif %}
                 {% if window_fechada and user.perfil != 'DESUP' %}data-window-lock="true"{% endif %}>
           <i class="ph {% if e.requer_autorizacao %}ph-lock-key{% else %}ph-plus-circle{% endif %}" aria-hidden="true"></i> {{ e.etapa }}
-          {% if e.requer_autorizacao %}<span class="ac-etapa-tag">Pedir à DESUP</span>{% endif %}
+          {% if e.requer_autorizacao %}<span class="ac-etapa-tag">DESUP</span>{% endif %}
         </button>
         {% endif %}
         {% endfor %}
       </div>
-      {% if user.perfil == 'COORDENADOR_UNIDADE' %}
-      <p class="ac-add-nota"><i class="ph ph-info" aria-hidden="true"></i>
-        <span><b>Observação:</b> só é possível criar uma turma por ano. A partir da segunda, o pedido vai para a DESUP (Solicitações) e a turma é aberta quando ela aprovar.</span></p>
-      {% endif %}
       {% endif %}
     </div>
     {% endif %}
 
-    {% if not item.turma_unica and user.perfil == 'COORDENADOR_UNIDADE' %}
-    <p class="ac-obs-turma"><i class="ph ph-info" aria-hidden="true"></i>
-      <span><b>Observação:</b> cada componente começa com uma turma. Para abrir outra (inclusive no ensino superior), use o <b>+ Adicionar</b>: o pedido vai para a DESUP e a turma é aberta quando ela aprovar.</span></p>
-    {% endif %}
     <div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden overflow-x-auto">
       <table class="w-full text-left border-collapse whitespace-nowrap min-w-max stack-table">
         <thead class="bg-[#025c9f] text-white">
@@ -465,25 +481,25 @@
                    data-comp-nome="{{ comp.nome_disciplina }}"
                    data-alocar-url="{% url 'alocar_docente_componente' pk=comp.id %}">
                 {% for linha in comp.linhas_carregadas %}
-                  {% include 'allocations/partials/_slot_docente.html' with extra=forloop.counter0 trava_estrutura=item.turma_unica %}
+                  {% include 'allocations/partials/_slot_docente.html' with extra=forloop.counter0 trava_estrutura=item.turma_unica num=forloop.counter turno_matriz=item.matriz.turno %}
                 {% empty %}
-                  {% include 'allocations/partials/_slot_docente.html' with linha=None extra=False %}
+                  {% include 'allocations/partials/_slot_docente.html' with linha=None extra=False num=1 turno_matriz=item.matriz.turno %}
                 {% endfor %}
               </div>
               {% if user.perfil == 'DESUP' or user.perfil == 'COORDENADOR_UNIDADE' %}{% if not item.turma_unica %}
               {% if user.perfil == 'COORDENADOR_UNIDADE' and comp.pedido_turma_pendente %}
-              <span class="ac-etapa-btn aguardando mt-1.5" title="Pedido de nova turma de {{ comp.nome_disciplina }} aguardando a DESUP">
-                <i class="ph ph-hourglass" aria-hidden="true"></i><span class="ac-etapa-tag">Nova turma aguardando DESUP</span>
+              <span class="ac-etapa-btn aguardando mt-1.5" title="Nova turma aguardando a DESUP">
+                <i class="ph ph-hourglass" aria-hidden="true"></i> Turma {{ comp.linhas_carregadas|length|add:1 }}
               </span>
               {% else %}
               <button type="button"
                       class="ac-add mt-1.5 inline-flex items-center gap-1 rounded border border-dashed border-slate-300 px-2.5 py-1 text-xs font-bold text-[#025c9f] hover:border-[#025c9f] hover:bg-blue-50 transition-colors"
-                      {% if user.perfil == 'COORDENADOR_UNIDADE' %}data-limite="{{ comp.limite_turmas|default:1 }}" data-solicitar-url="{% url 'solicitar_turma_componente' pk=comp.id %}" data-comp-nome="{{ comp.nome_disciplina }}"{% endif %}
-                      title="Adicionar outro docente ou carência"
-                      aria-label="Adicionar outro docente ou carência para {{ comp.nome_disciplina }}"
+                      {% if user.perfil == 'COORDENADOR_UNIDADE' and item.turma_extra_requer_desup %}data-limite="{{ comp.limite_turmas|default:1 }}" data-solicitar-url="{% url 'solicitar_turma_componente' pk=comp.id %}" data-comp-nome="{{ comp.nome_disciplina }}"{% endif %}
+                      title="Nova turma (um professor por turma)"
+                      aria-label="Nova turma de {{ comp.nome_disciplina }}"
                       {% if window_fechada and user.perfil != 'DESUP' %}data-window-lock="true" data-window-area="{{ window_area_label }}" data-window-action="{{ window_action_label }}" data-window-target="{{ comp.nome_disciplina }}" data-window-message="{{ window_message }}"{% endif %}>
                 <i class="ph ph-plus-circle text-sm" aria-hidden="true"></i>
-                <span class="sr-only sm:not-sr-only">Adicionar</span>
+                <span class="sr-only sm:not-sr-only">Turma</span>
               </button>
               {% endif %}
               {% endif %}{% endif %}
@@ -552,7 +568,7 @@
       </div>
       <button type="button" class="ac-modal-x" data-fechar aria-label="Fechar"><i class="ph ph-x"></i></button>
     </div>
-    <p class="ac-modal-texto">Só é possível criar uma turma por ano/componente — inclusive no ensino superior. Turmas adicionais dependem de autorização da DESUP: o pedido vai para o canal de <b>Solicitações</b> e a turma é aberta assim que ela aprovar.</p>
+    <p class="ac-modal-texto">Da Ed. Infantil ao Ensino Médio, a nova turma depende da DESUP.</p>
     <label for="acTurmaJustificativa" class="ac-modal-rotulo">Observação para a DESUP</label>
     <textarea id="acTurmaJustificativa" rows="4" maxlength="2000" placeholder="Ex.: 38 alunos matriculados no 1º Ano; a sala comporta 30."></textarea>
     <p class="ac-modal-erro" data-erro role="alert"></p>
@@ -1030,6 +1046,8 @@
 
         if (data.linha_id) {
           this.root.dataset.linhaId = String(data.linha_id);
+          const turnoWrap = this.root.closest('.ac-slot') && this.root.closest('.ac-slot').querySelector('.ac-turno-wrap');
+          if (turnoWrap) turnoWrap.hidden = false;
         }
         if (value === 'NAO_OFERECIDA') {
           const proprio = this.root.closest('.ac-slot');
@@ -1261,8 +1279,74 @@
     }
   }
 
+  // Cada linha é uma turma: T1, T2… na ordem.
+  function renumerarTurmas(tr) {
+    tr.querySelectorAll('.ac-slot').forEach((slot, i) => {
+      const chip = slot.querySelector('.ac-tnum');
+      if (chip) { chip.textContent = `T${i + 1}`; chip.title = `Turma ${i + 1}`; }
+    });
+  }
+
+  // Turno da turma: oferece a turma em outro turno (vazio = turno da matriz).
+  const TURNOS = [['M', 'Manhã'], ['T', 'Tarde'], ['N', 'Noite']];
+  function fecharMenusTurno() { document.querySelectorAll('.ac-turno-menu').forEach(m => m.remove()); }
+  document.addEventListener('click', async (e) => {
+    const opcao = e.target.closest('.ac-turno-menu button[data-v]');
+    if (opcao) {
+      const menu = opcao.closest('.ac-turno-menu');
+      const btn = menu._btn;
+      fecharMenusTurno();
+      const slot = btn.closest('.ac-slot');
+      const raiz = slot.querySelector('.ac-docente');
+      const slots = btn.closest('.ac-slots');
+      const linha = raiz && raiz.dataset.linhaId;
+      if (!linha || linha === 'novo') return;
+      const params = new URLSearchParams({ acao: 'turno', linha_id: linha, turno: opcao.dataset.v });
+      if (UNIDADE_ID) params.set('unidade_id', UNIDADE_ID);
+      try {
+        const resp = await fetch(slots.dataset.alocarUrl, {
+          method: 'POST',
+          headers: { 'X-CSRFToken': getCSRFToken(), 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: params.toString(),
+        });
+        if (resp.status === 403 || resp.redirected) { window.location.reload(); return; }
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.message || '');
+        btn.dataset.turno = data.turno || '';
+        btn.classList.toggle('on', !!data.turno);
+        btn.querySelector('.ac-turno-txt').textContent = data.turno_nome || '';
+        markAllocationChanged();
+        showAllocToast(data.message || 'Turno salvo.', false);
+      } catch (err) {
+        showAllocToast(err.message || 'Erro ao salvar o turno.', true);
+      }
+      return;
+    }
+    const btn = e.target.closest('.ac-turno-btn');
+    if (!btn) { if (!e.target.closest('.ac-turno-menu')) fecharMenusTurno(); return; }
+    const aberto = btn.parentElement.querySelector('.ac-turno-menu');
+    fecharMenusTurno();
+    if (aberto) return;
+    const raiz = btn.closest('.ac-slot').querySelector('.ac-docente');
+    if (raiz && raiz.dataset.windowLock === 'true') {
+      if (typeof openWindowLockModal === 'function' && typeof getWindowLockPayload === 'function') openWindowLockModal(getWindowLockPayload(raiz));
+      return;
+    }
+    const atual = btn.dataset.turno || btn.dataset.turnoMatriz || '';
+    const menu = document.createElement('div');
+    menu.className = 'ac-turno-menu';
+    menu.setAttribute('role', 'menu');
+    menu._btn = btn;
+    menu.innerHTML = TURNOS.map(([v, n]) => `<button type="button" role="menuitemradio" data-v="${v}" aria-checked="${v === atual}"><i class="ph ${v === atual ? 'ph-check-circle' : 'ph-clock'}" aria-hidden="true"></i>${n}${v === btn.dataset.turnoMatriz ? ' (matriz)' : ''}</button>`).join('');
+    btn.parentElement.appendChild(menu);
+    const primeiro = menu.querySelector('button');
+    if (primeiro) primeiro.focus();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fecharMenusTurno(); });
+
   // ─── Initialization ──────────────────────────────────────
   document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('tr[data-qtd]').forEach(tr => tr.addEventListener('ac:slots-changed', () => renumerarTurmas(tr)));
     const instances = [];
     document.querySelectorAll('.ac-docente').forEach(el => {
       instances.push(new AutocompleteDocente(el));
@@ -1304,11 +1388,15 @@
         const modelo = document.getElementById('acSlotTemplate').content.firstElementChild.cloneNode(true);
         const raiz = modelo.querySelector('.ac-docente');
         const nome = slots.dataset.compNome || '';
-        raiz.querySelector('.ac-input').setAttribute('aria-label', `Docente de ${nome} (linha adicional)`);
+        const numero = slots.querySelectorAll('.ac-slot').length + 1;
+        raiz.querySelector('.ac-input').setAttribute('aria-label', `Docente de ${nome} — turma ${numero}`);
         if (first) {
           ['windowLock', 'windowArea', 'windowAction', 'windowTarget', 'windowMessage'].forEach(k => {
             if (first.dataset[k] !== undefined) raiz.dataset[k] = first.dataset[k];
           });
+          const turnoPrimeiro = first.closest('.ac-slot').querySelector('.ac-turno-btn');
+          const turnoNovo = modelo.querySelector('.ac-turno-btn');
+          if (turnoPrimeiro && turnoNovo) turnoNovo.dataset.turnoMatriz = turnoPrimeiro.dataset.turnoMatriz || '';
         }
         slots.appendChild(modelo);
         instances.push(new AutocompleteDocente(raiz));

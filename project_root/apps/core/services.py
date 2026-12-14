@@ -311,7 +311,9 @@ def _enviar_email_unidade_apos_commit(unidade, assunto, mensagem):
 
 
 @transaction.atomic
-def decidir_solicitacao_professor_externo(*, request, solicitacao_id, decisao, motivo=""):
+def decidir_solicitacao_professor_externo(
+    *, request, solicitacao_id, decisao, motivo="", usar_professor_existente=False
+):
     """Decide uma solicitação uma única vez e efetiva o vínculo sob bloqueio."""
     _exigir_desup(request.user)
     permitidas = {
@@ -331,16 +333,46 @@ def decidir_solicitacao_professor_externo(*, request, solicitacao_id, decisao, m
     if decisao == SolicitacaoProfessorExterno.StatusChoices.RECUSADA and not motivo.strip():
         raise ValidationError("Informe o motivo da recusa.")
 
+    professor_existente = None
+    if usar_professor_existente:
+        if (
+            decisao != SolicitacaoProfessorExterno.StatusChoices.APROVADA
+            or solicitacao.tipo != SolicitacaoProfessorExterno.TipoChoices.CADASTRO
+            or solicitacao.professor_id
+        ):
+            raise ValidationError(
+                "A opção de professor já cadastrado só pode ser usada para aprovar um cadastro pendente sem professor vinculado."
+            )
+
+        from apps.professors.models import Professor
+
+        professor_existente = (
+            Professor.objects.select_for_update(of=("self",))
+            .filter(id_funcional=solicitacao.professor_id_funcional)
+            .first()
+        )
+        if not professor_existente:
+            raise ValidationError(
+                "Não foi encontrado professor com esse ID funcional. A solicitação continua pendente; faça o cadastro normalmente."
+            )
+        solicitacao.professor = professor_existente
+
     solicitacao.status = decisao
     solicitacao.motivo_decisao = motivo.strip()
     solicitacao.decidido_por = request.user
     solicitacao.decidido_em = timezone.now()
-    solicitacao.save(update_fields=["status", "motivo_decisao", "decidido_por", "decidido_em"])
+    update_fields = ["status", "motivo_decisao", "decidido_por", "decidido_em"]
+    if professor_existente:
+        update_fields.append("professor")
+    solicitacao.save(update_fields=update_fields)
 
-    # Só a cessão vincula o professor à unidade; o cadastro novo é feito pela DESUP depois.
+    # Cessões e cadastros associados a um professor existente efetivam o vínculo com a unidade.
     if (
         decisao == SolicitacaoProfessorExterno.StatusChoices.APROVADA
-        and solicitacao.tipo == SolicitacaoProfessorExterno.TipoChoices.CESSAO
+        and (
+            solicitacao.tipo == SolicitacaoProfessorExterno.TipoChoices.CESSAO
+            or professor_existente
+        )
     ):
         solicitacao.professor.unidades.add(solicitacao.unidade_solicitante)
 
@@ -386,10 +418,15 @@ def decidir_solicitacao_professor_externo(*, request, solicitacao_id, decisao, m
         f"[Harpia] Solicitação {solicitacao.get_status_display().lower()}",
         f"{mensagem}\n\nNotificação automática do sistema Harpia.",
     )
+    detalhes_auditoria = (
+        f"Solicitação {solicitacao.pk}; decisão {decisao}; unidade {solicitacao.unidade_solicitante_id}"
+    )
+    if professor_existente:
+        detalhes_auditoria += f"; professor existente {professor_existente.pk}"
     registrar_evento_prioridade1(
         request,
         "SOLICITACAO_PROFESSOR_DECIDIDA",
-        f"Solicitação {solicitacao.pk}; decisão {decisao}; unidade {solicitacao.unidade_solicitante_id}.",
+        f"{detalhes_auditoria}.",
     )
     return solicitacao
 
@@ -430,7 +467,7 @@ def solicitar_rat(*, request, professor_id, horas_adicionais, data_inicio, data_
         unidade_origem=unidade,
         titulo='Solicitação de RAT',
         mensagem=f'{unidade.sigla} solicitou +{horas_adicionais} h semanais para {professor.nome}.',
-        url_acao=reverse('core:alertas_carga_desup') + '#excecoes',
+        url_acao=reverse('core:solicitacao_professor_list') + '?tipo=RAT',
     )
     registrar_evento_prioridade1(
         request, 'RAT_SOLICITADO', f'Solicitação {solicitacao.pk}; unidade {unidade.pk}; professor {professor.pk}.',

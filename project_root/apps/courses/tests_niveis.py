@@ -49,10 +49,29 @@ class RotulosETurmaUnicaTests(unittest.TestCase):
     def test_professor_unico_por_turma(self):
         self.assertEqual(
             set(niveis.MODALIDADES_TURMA_UNICA),
-            {niveis.INFANTIL, niveis.FUND_INICIAIS, niveis.ESPECIAL},
+            {niveis.INFANTIL, niveis.CASA_CRIANCA, niveis.FUND_INICIAIS, niveis.ESPECIAL},
         )
         self.assertFalse(niveis.regras_de(niveis.FUND_FINAIS).professor_unico_por_turma)
         self.assertFalse(niveis.regras_de(niveis.SUPERIOR).professor_unico_por_turma)
+
+    def test_casa_da_crianca_fica_no_eixo_da_ed_infantil(self):
+        self.assertEqual(niveis.eixo_de(niveis.CASA_CRIANCA), niveis.INFANTIL)
+        self.assertEqual(niveis.subeixo_de(niveis.CASA_CRIANCA), 'Casa da Criança')
+        self.assertEqual(niveis.nome_eixo(niveis.INFANTIL), 'Ed. Infantil')
+        self.assertTrue(niveis.regras_de(niveis.CASA_CRIANCA).cap)
+
+    def test_cores_diferentes_por_eixo(self):
+        familias = ['infantil', 'iniciais', 'finais', 'medio', 'tecnico', 'superior']
+        cores = {niveis.CORES_FAMILIA[f][0] for f in familias}
+        self.assertEqual(len(cores), len(familias))
+        self.assertEqual(niveis.visual_eixo(niveis.TEC_INTEGRADO)['familia'], 'tecnico')
+        self.assertEqual(niveis.visual_eixo(None)['codigo'], niveis.SUPERIOR)
+
+    def test_nova_turma_so_com_desup_ate_o_ensino_medio(self):
+        self.assertFalse(niveis.regras_de(niveis.SUPERIOR).turma_extra_requer_desup)
+        for codigo in (niveis.INFANTIL, niveis.CASA_CRIANCA, niveis.FUND_INICIAIS,
+                       niveis.FUND_FINAIS, niveis.MEDIO):
+            self.assertTrue(niveis.regras_de(codigo).turma_extra_requer_desup, codigo)
 
     def test_especial_se_comporta_como_anos_iniciais(self):
         iniciais = niveis.regras_de(niveis.FUND_INICIAIS)

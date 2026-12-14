@@ -140,6 +140,16 @@ class AlocacaoTurmaDocente(models.Model):
         verbose_name="Carga horária contabilizada",
     )
     compartilhado = models.BooleanField(default=False, verbose_name="Compartilhado")
+    # Turma oferecida em outro turno (ex.: Educação Física no contraturno).
+    # Vazio = turno da matriz.
+    turno = models.CharField(
+        max_length=1,
+        blank=True,
+        default='',
+        choices=[('M', 'Manhã'), ('T', 'Tarde'), ('N', 'Noite')],
+        verbose_name="Turno de oferta",
+        help_text="Em branco = turno da matriz.",
+    )
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)
 

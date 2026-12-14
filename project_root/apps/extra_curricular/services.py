@@ -52,6 +52,60 @@ def justificativa_token(row: dict) -> str:
 
 
 # ──────────────────────────────────────────────────────────────
+# Justificativas × Extracurricular
+# ──────────────────────────────────────────────────────────────
+# A página "Justificativas" trata só Redução de CH e Licenças; o módulo
+# Extracurricular trata as demais (TCC, Extensão, Estágio).
+MODULO_JUSTIFICATIVAS = "justificativas"
+MODULO_EXTRA = "extra"
+TOKENS_JUSTIFICATIVAS = frozenset({"reducao", "licenca"})
+TIPOS_ITEM_JUSTIFICATIVAS = frozenset({"red", "lic"})
+
+
+def eh_linha_de_justificativa(row: dict) -> bool:
+    return row.get("justificativa_token") in TOKENS_JUSTIFICATIVAS
+
+
+def linhas_do_modulo(rows: list, modulo: str) -> list:
+    """Linhas de `get_pendencias_data` do módulo pedido.
+
+    Justificativas: só Redução de CH e Licenças. Extracurricular: as demais; o
+    docente que só tem redução/licença continua na lista de pendências numa linha
+    neutra (`so_justificativas=True`), sem o item, para não sumir de lá.
+    """
+    if modulo == MODULO_JUSTIFICATIVAS:
+        return [row for row in rows if eh_linha_de_justificativa(row)]
+    saida, com_linha, neutras = [], set(), {}
+    for row in rows:
+        pk = row["professor"].pk
+        if eh_linha_de_justificativa(row):
+            if pk not in neutras:
+                neutras[pk] = (len(saida), row)
+            continue
+        com_linha.add(pk)
+        saida.append(row)
+    for posicao, row in sorted(
+        ((pos, row) for pk, (pos, row) in neutras.items() if pk not in com_linha),
+        key=lambda item: item[0], reverse=True,
+    ):
+        neutra = {
+            chave: valor for chave, valor in row.items() if not chave.startswith("item_")
+        }
+        neutra.update({
+            "ch_justificada": 0,
+            "justificativa_detalhe": None,
+            "justificativa_ch": 0,
+            "justificativa_tipo": "",
+            "status_item": row["pendencia"].status,
+            "so_justificativas": True,
+        })
+        neutra["status_token"] = status_token(neutra)
+        neutra["justificativa_token"] = TOKEN_SEM_REGISTRO
+        saida.insert(posicao, neutra)
+    return saida
+
+
+# ──────────────────────────────────────────────────────────────
 # Cálculos de carga horária
 # ──────────────────────────────────────────────────────────────
 

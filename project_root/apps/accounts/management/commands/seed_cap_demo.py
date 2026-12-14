@@ -66,6 +66,11 @@ CURSOS = [
                          ('Corpo, Gestos e Movimentos (demo)', 400, '', True),
                          ('Espaços, Tempos e Quantidades (demo)', 160, '', True)],
     }),
+    ('CC-DEMO', 'Casa da Criança (demo)', niveis.CASA_CRIANCA, 'ISEPAM', 'T', {
+        'Creche II': [('Linguagens e Brincadeiras (demo)', 400, '', True),
+                      ('Corpo e Movimento (demo)', 400, '', True),
+                      ('Natureza e Sociedade (demo)', 160, '', True)],
+    }),
     ('EE-DEMO', 'Educação Especial (demo)', niveis.ESPECIAL, 'ISEPAM', 'M', {
         '1º Ano': [('Alfabetização Adaptada (demo)', 400, '', True),
                    ('Matemática Adaptada (demo)', 400, '', True),
