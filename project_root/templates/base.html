@@ -72,6 +72,11 @@
                 <a href="{% url 'core:alertas_carga_desup' %}" class="sb-link {% if '/core/desup/alertas-carga' in request.path %}is-active{% endif %}">
                     <i class="ph ph-warning-circle"></i><span class="sb-label">Alertas de carga</span>
                 </a>
+                {% if user.perfil != 'ADMIN' %}
+                <a href="{% url 'core:relatorios_desup' %}" class="sb-link {% if request.resolver_match.url_name == 'relatorios_desup' %}is-active{% endif %}" {% if request.resolver_match.url_name == 'relatorios_desup' %}aria-current="page"{% endif %}>
+                    <i class="ph ph-chart-bar" aria-hidden="true"></i><span class="sb-label">Relatórios</span>
+                </a>
+                {% endif %}
                 <a href="{% url 'core:janela_list' %}" class="sb-link {% if '/core/entregas' in request.path %}is-active{% endif %}">
                     <i class="ph ph-clock-countdown"></i><span class="sb-label">Entrega</span>
                 </a>

@@ -1,0 +1,89 @@
+{% load relatorios %}
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Relatório das unidades · {{ relatorio.semestre }} · Harpia DESUP</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #edf2f7; color: #243e55; font: 10pt/1.5 Arial, sans-serif; }
+    nav { display: flex; justify-content: flex-end; max-width: 290mm; margin: 1rem auto; padding: 0 1rem; }
+    button { border: 0; border-radius: .6rem; padding: .75rem 1rem; color: white; background: #025c9f; font: inherit; font-weight: bold; cursor: pointer; }
+    article { max-width: 210mm; margin: 1.5rem auto; padding: 14mm; background: white; box-shadow: 0 4px 24px #153e7010; }
+    .grade { max-width: 290mm; }
+    .detalhado { width: 297mm; max-width: none; }
+    header { margin-bottom: 1.6rem; }
+    .marca { color: #025c9f; font-size: 9pt; letter-spacing: .08em; }
+    h1 { color: #153e70; font-size: 23pt; line-height: 1.2; margin: .6rem 0; }
+    .metadados { color: #536678; font-size: 9pt; margin-bottom: 1.2rem; }
+    .unidade { background: #e7f3f0; color: #11675f; border-left: 4px solid #168477; padding: .8rem 1rem; }
+    .unidade span { display: block; font-size: 8pt; font-weight: bold; letter-spacing: .08em; margin-bottom: .25rem; }
+    .unidade h2 { color: inherit; font-size: 16pt; line-height: 1.3; background: none; border: 0; padding: 0; margin: 0; }
+    h2 { color: #025c9f; background: #edf3f8; border-left: 3px solid #025c9f; font-size: 12pt; margin: 1.5rem 0 .75rem; padding: .5rem .7rem; }
+    p { margin: .35rem 0 .65rem; }
+    table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 9pt; line-height: 1.55; }
+    th, td { padding: 10px 9px; border-bottom: 1px solid #dce5ed; text-align: left; vertical-align: top; overflow-wrap: break-word; word-break: normal; hyphens: none; }
+    thead th { overflow-wrap: normal; }
+    thead th { background: #025c9f; color: white; }
+    tbody tr:nth-child(even) { background: #f3f7fa; }
+    tbody th { background: #edf3f8; color: #153e70; }
+    .badge-carga { display: inline-block; padding: 4px 9px; border: 1px solid; border-radius: 12px; font-size: 8.5pt; font-weight: bold; line-height: 1.5; }
+    .grade table { table-layout: fixed; }
+    .aula + .aula { margin-top: .5rem; }
+    @page { size: A4 portrait; margin: 12mm; }
+    @page semanal { size: A4 landscape; }
+    @page detalhado { size: A4 landscape; }
+    @media print {
+      body { background: white; }
+      nav { display: none; }
+      article { margin: 0; padding: 0; max-width: none; box-shadow: none; }
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      article + article { break-before: page; }
+      .grade { page: semanal; }
+      .detalhado { page: detalhado; width: auto; }
+      header, h2 { break-after: avoid; }
+      tr { break-inside: avoid; }
+      thead { display: table-header-group; }
+    }
+  </style>
+</head>
+<body>
+  <nav aria-label="Impressão"><button type="button" onclick="window.print()">Imprimir relatório</button></nav>
+  <main>
+    {% for pagina in paginas %}
+      <article{% if pagina.grade %} class="grade"{% elif 'carga' in relatorio.blocos %} class="detalhado"{% endif %}>
+        <header>
+          <b class="marca">HARPIA / DESUP</b>
+          <h1>Relatório das unidades</h1>
+          <p class="metadados">Semestre <b>{{ relatorio.semestre }}</b> · Referência {{ relatorio.referencia|date:"d/m/Y" }} · Emissão {{ relatorio.emissao|date:"d/m/Y" }}</p>
+          <div class="unidade"><span>UNIDADE</span><h2>{{ pagina.grupo.unidade }}</h2></div>
+        </header>
+        {% for chave, tabela, linhas in pagina.tabelas %}
+          <h2>{{ tabela.titulo }}</h2>
+          {% if chave == 'carga' and pagina.grupo.sem_meta %}<p>Docentes com meta do período indisponível: {{ pagina.grupo.sem_meta }}</p>{% endif %}
+          {% if linhas %}
+            <table>
+              <colgroup>{% for largura in tabela.larguras %}<col style="width: {% widthratio largura tabela.largura_total 100 %}%">{% endfor %}</colgroup>
+              <thead><tr>{% for coluna in tabela.colunas %}<th scope="col">{{ coluna }}</th>{% endfor %}</tr></thead>
+              <tbody>{% for linha in linhas %}<tr>{% for valor in linha %}<td>{% if chave == 'carga' and forloop.last %}{% with badge=valor|badge_carga %}<span class="badge-carga" style="color: #{{ badge.texto }}; background: #{{ badge.fundo }}; border-color: #{{ badge.borda }}">{{ valor }}</span>{% endwith %}{% else %}{{ valor|default_if_none:"—" }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+            </table>
+          {% else %}<p>{{ tabela.vazio }}</p>{% endif %}
+        {% endfor %}
+        {% if pagina.sem_grade %}<h2>Calendário das unidades</h2><p>Nenhuma grade finalizada no semestre.</p>{% endif %}
+        {% if pagina.grade %}
+          <h2>{{ pagina.titulo_grade }}</h2>
+          <table>
+            <thead><tr><th scope="col">Horário</th>{% for dia, nome in pagina.grade.dias %}<th scope="col">{{ nome }}</th>{% endfor %}</tr></thead>
+            <tbody>{% for linha in pagina.grade.linhas %}<tr>
+              <th scope="row">{{ linha.tempo.inicio|time:"H:i" }} – {{ linha.tempo.fim|time:"H:i" }}</th>
+              {% for celula in linha.celulas %}<td>{% for aula in celula %}<div class="aula"><b>{{ aula.componente }}</b>{% if aula.docente %}<br>{{ aula.docente }}{% endif %}{% if aula.sala %}<br>{{ aula.sala }}{% endif %}</div>{% endfor %}</td>{% endfor %}
+            </tr>{% endfor %}</tbody>
+          </table>
+        {% endif %}
+      </article>
+    {% endfor %}
+  </main>
+  <script>window.addEventListener('load', () => window.print(), {once: true});</script>
+</body>
+</html>

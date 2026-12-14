@@ -2,6 +2,7 @@ from django.urls import path
 from . import views
 from .support_views import CentralAjudaView, FaqView
 from .communication import ComunicacaoView
+from .relatorios_views import ExportarRelatorioView, RelatoriosView
 
 app_name = 'core'
 
@@ -36,6 +37,8 @@ urlpatterns = [
     path('logs/exportar/', views.ExportarLogsView.as_view(), name='exportar_logs'),
 
     # Prioridade 1 - governança da DESUP
+    path('desup/relatorios/', RelatoriosView.as_view(), name='relatorios_desup'),
+    path('desup/relatorios/exportar/', ExportarRelatorioView.as_view(), name='exportar_relatorio_desup'),
     path('desup/equipe-diretiva/', views.EquipeDiretivaDesupView.as_view(), name='equipe_diretiva_desup'),
     path('desup/equipe-diretiva/cargos/novo/', views.TipoCargoDiretivoCreateView.as_view(), name='cargo_diretivo_create'),
     path('desup/equipe-diretiva/cargos/<int:pk>/editar/', views.TipoCargoDiretivoUpdateView.as_view(), name='cargo_diretivo_update'),
