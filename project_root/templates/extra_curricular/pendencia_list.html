@@ -61,6 +61,7 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
           <span class="extra-filter-dot" aria-label="Há filtros ativos"></span>
           {% endif %}
         </button>
+        {% include 'partials/_limpar_filtros.html' with classe="extra-filter-button" %}
       </div>
 
       <div id="modalFiltrosExtracurriculares"
@@ -161,7 +162,7 @@ janela_fechada e window_fechada ficam verdadeiros para exatamente o mesmo públi
           </div>
 
           <div class="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-            <a href="{% url 'extra_curricular:pendencia_list' %}?aba={{ aba_ativa }}"
+            <a href="{{ filtros_persistentes.url_limpar }}"
               class="inline-flex min-h-10 items-center justify-center rounded-xl px-4 py-2 text-sm font-bold text-slate-500 hover:bg-slate-200/70">Limpar filtros</a>
             <div class="flex flex-col-reverse gap-2 sm:flex-row">
               <button type="button" onclick="fecharFiltrosExtra()"

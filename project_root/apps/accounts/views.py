@@ -566,6 +566,8 @@ class DesupUserListView(LoginRequiredMixin, ListView):
 
     model = User
     template_name = 'accounts/desup_user_list.html'
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('q',)
     context_object_name = 'usuarios'
     paginate_by = 20
 

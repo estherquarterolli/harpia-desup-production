@@ -60,6 +60,8 @@ class MatrixBaseView(LoginRequiredMixin, PerfilRequiredMixin):
 class CurriculumMatrixListView(MatrixBaseView, ListView):
     model = CurriculumMatrix
     template_name = 'courses/matrix_list.html'
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('q', 'unidade_id', 'curso_id', 'status', 'turno')
     context_object_name = 'matrices'
     paginate_by = 12
 
@@ -938,6 +940,8 @@ class DesupOnlyMixin(LoginRequiredMixin, PerfilRequiredMixin):
 class CurricularComponentListView(DesupOnlyMixin, ListView):
     model = CurricularComponent
     template_name = 'courses/component_list.html'
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('q',)
     context_object_name = 'componentes'
     paginate_by = 25
 

@@ -61,6 +61,8 @@ MIDDLEWARE = [
     'apps.accounts.middleware.PasswordChangeForceMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # Mantém os filtros das listagens até o usuário clicar no X.
+    'apps.core.filtros_persistentes.FiltrosPersistentesMiddleware',
 ]
 
 # Diagnóstico de lentidão: PROFILE_REQUESTS=1 mede tempo/queries por requisição
@@ -85,6 +87,7 @@ TEMPLATES = [
                 'apps.core.context_processors.notificacoes',
                 'apps.core.context_processors.ajuda_pagina',
                 'apps.core.context_processors.delivery_window_context',
+                'apps.core.filtros_persistentes.filtros_persistentes',
             ],
         },
     },

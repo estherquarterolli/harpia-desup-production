@@ -763,6 +763,30 @@
     </script>
     {% include 'partials/_ajuda_modal.html' %}
     {% include 'partials/_suporte_flutuante.html' %}
+    <script>
+        // Filtros persistentes: mostra o X ("Limpar filtros") assim que algum
+        // filtro do formulário é preenchido — inclusive nas buscas via HTMX,
+        // que não recarregam a página. Ver apps/core/filtros_persistentes.py.
+        (function () {
+            function atualizarBotaoLimpar(form) {
+                if (!form) return;
+                form.querySelectorAll('[data-limpar-filtros]').forEach(function (botao) {
+                    var campos = (botao.dataset.campos || '').split(' ').filter(Boolean);
+                    var ativo = campos.some(function (nome) {
+                        return Array.prototype.some.call(form.elements, function (el) {
+                            return el.name === nome && el.type !== 'hidden' && String(el.value || '').trim() !== '';
+                        });
+                    });
+                    if (ativo) botao.classList.remove('hidden');
+                });
+            }
+            ['input', 'change', 'search'].forEach(function (evento) {
+                document.addEventListener(evento, function (e) {
+                    if (e.target && e.target.form) atualizarBotaoLimpar(e.target.form);
+                });
+            });
+        })();
+    </script>
     {% block extra_js %}{% endblock %}
 </body>
 </html>

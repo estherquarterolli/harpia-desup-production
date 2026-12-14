@@ -309,6 +309,8 @@ def detalhar_alocacoes_professores(professores, user=None):
 class ProfessorListView(LoginRequiredMixin, ListView):
     model = Professor
     template_name = 'professors/professor_list.html'
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('unidade_id', 'vinculo', 'ch', 'cargo', 'regime', 'tipo', 'q')
     context_object_name = 'professores'
     # As colunas de carga horária exigem cálculos em lote. Um lote menor reduz
     # DOM, memória e tempo de resposta sem perder a busca sobre a base inteira.

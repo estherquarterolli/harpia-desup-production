@@ -102,12 +102,7 @@
             <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
           </div>
           <button type="submit" class="px-4 py-2.5 bg-[#025c9f] hover:bg-[#153e70] text-white rounded-lg text-sm font-bold transition-colors">Buscar</button>
-          {% if filtros_ativos %}
-          <a href="{% url 'professors:professor_list' %}" title="Limpar filtros"
-             class="px-3 py-2.5 border border-slate-200 text-slate-500 hover:bg-slate-50 rounded-lg text-sm font-bold transition-colors flex items-center gap-1">
-            <i class="ph ph-x"></i><span class="hidden sm:inline">Limpar</span>
-          </a>
-          {% endif %}
+          {% include 'partials/_limpar_filtros.html' with classe="px-3 py-2.5 border border-slate-200 text-slate-500 hover:bg-slate-50 rounded-lg text-sm font-bold transition-colors flex items-center gap-1" rotulo="Limpar" rotulo_classe="hidden sm:inline" %}
         </div>
       </div>
 

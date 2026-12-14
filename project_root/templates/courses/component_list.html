@@ -29,12 +29,7 @@
           class="px-5 py-2.5 bg-[#025c9f] hover:bg-[#153e70] text-white text-sm font-bold rounded-lg transition-colors flex items-center gap-2 shadow-sm uppercase tracking-wider text-xs">
           <i class="ph ph-funnel text-base"></i> Filtrar
         </button>
-        {% if request.GET.q %}
-        <a href="{% url 'courses:component_list' %}"
-          class="px-4 py-2.5 border border-slate-200 text-slate-500 hover:bg-slate-50 text-sm font-bold rounded-lg transition-colors text-xs">
-          Limpar
-        </a>
-        {% endif %}
+        {% include 'partials/_limpar_filtros.html' with classe="px-4 py-2.5 border border-slate-200 text-slate-500 hover:bg-slate-50 text-sm font-bold rounded-lg transition-colors text-xs flex items-center gap-1" rotulo="Limpar" %}
       </div>
     </form>
   </div>

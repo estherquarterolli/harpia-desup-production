@@ -1228,3 +1228,6 @@ tbody tr,
     .prof-horas { justify-self: center; }
     .prof-caret { justify-self: center; }
 }
+
+/* Filtros persistentes: o X ("Limpar filtros") fica oculto enquanto não há filtro. */
+[data-limpar-filtros].hidden { display: none !important; }
