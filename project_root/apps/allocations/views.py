@@ -61,6 +61,8 @@ def _cargos_diretivos_vigentes(professor_ids=None):
 
 class AllocCurricularView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
     template_name = "allocations/alloc_curricular.html"
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('unidade_id',)
     allowed_profiles = ['DESUP', 'COORDENADOR_UNIDADE']
 
     def get_context_data(self, **kwargs):

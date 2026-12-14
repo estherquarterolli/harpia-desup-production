@@ -31,6 +31,11 @@
           {% endfor %}
         </select>
       </div>
+      {% if filtros_persistentes.ativos %}
+      <div class="flex items-end">
+        {% include 'partials/_limpar_filtros.html' with classe="px-3 py-2.5 border border-slate-200 text-slate-500 hover:bg-slate-50 rounded-lg text-sm font-bold transition-colors flex items-center gap-1" %}
+      </div>
+      {% endif %}
       {% elif unidade_selecionada %}
       <div class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-bold text-[#025c9f] shadow-sm mt-6">
         <i class="ph ph-buildings text-base text-[#025c9f]"></i>
@@ -1040,13 +1045,42 @@
     const filterPeriodo = document.getElementById('filterPeriodo');
     const filterSituacao = document.getElementById('filterSituacao');
     const clearMatrixFilters = document.getElementById('clearMatrixFilters');
-    if (filterPeriodo) filterPeriodo.addEventListener('change', applyMatrixFilters);
-    if (filterSituacao) filterSituacao.addEventListener('change', applyMatrixFilters);
+    // Período/Situação ficam salvos neste navegador (por usuário e unidade)
+    // até o usuário clicar no X "Limpar filtros".
+    const chaveFiltrosMatriz = 'harpia:filtros-matriz:{{ request.user.pk }}:{{ unidade_selecionada_id|default:"" }}';
+    function salvarFiltrosMatriz() {
+      try {
+        const valores = {
+          periodo: filterPeriodo ? filterPeriodo.value : '',
+          situacao: filterSituacao ? filterSituacao.value : '',
+        };
+        if (valores.periodo || valores.situacao) {
+          localStorage.setItem(chaveFiltrosMatriz, JSON.stringify(valores));
+        } else {
+          localStorage.removeItem(chaveFiltrosMatriz);
+        }
+      } catch (e) { /* navegador sem localStorage: segue sem salvar */ }
+    }
+    function definirOpcao(select, valor) {
+      if (select && valor && Array.from(select.options).some(o => o.value === valor)) select.value = valor;
+    }
+    try {
+      const salvos = JSON.parse(localStorage.getItem(chaveFiltrosMatriz) || 'null');
+      if (salvos) {
+        definirOpcao(filterPeriodo, salvos.periodo);
+        definirOpcao(filterSituacao, salvos.situacao);
+        applyMatrixFilters();
+      }
+    } catch (e) { /* valor salvo inválido: ignora */ }
+
+    if (filterPeriodo) filterPeriodo.addEventListener('change', () => { applyMatrixFilters(); salvarFiltrosMatriz(); });
+    if (filterSituacao) filterSituacao.addEventListener('change', () => { applyMatrixFilters(); salvarFiltrosMatriz(); });
     if (clearMatrixFilters) {
       clearMatrixFilters.addEventListener('click', () => {
         if (filterPeriodo) filterPeriodo.value = '';
         if (filterSituacao) filterSituacao.value = '';
         applyMatrixFilters();
+        salvarFiltrosMatriz();
       });
     }
 

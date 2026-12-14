@@ -10,7 +10,7 @@
   {% include 'partials/_kpi_cards.html' %}
 
   <form method="get" class="space-y-3" id="matrix-filter-form">
-    <details id="matrix-secondary-filters" class="group overflow-hidden rounded-xl border border-slate-100 bg-white shadow-sm">
+    <details id="matrix-secondary-filters"{% if filtros_persistentes.ativos %} open{% endif %} class="group overflow-hidden rounded-xl border border-slate-100 bg-white shadow-sm">
       <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-black text-[#025c9f] sm:px-5">
         <span class="flex min-w-0 items-center gap-2">
           <i class="ph ph-funnel text-lg"></i>
@@ -96,10 +96,7 @@
         </div>
 
         <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:self-end">
-          <a href="{% url 'courses:matrix_list' %}"
-            class="flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-500 transition-colors hover:bg-slate-100">
-            Limpar
-          </a>
+          {% include 'partials/_limpar_filtros.html' with classe="flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-500 transition-colors hover:bg-slate-100" rotulo="Limpar" %}
           <button type="submit"
             class="flex items-center justify-center gap-2 rounded-lg bg-[#025c9f] px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow-sm transition-colors hover:bg-[#153e70]">
             <i class="ph ph-funnel text-base"></i> Filtrar

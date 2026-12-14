@@ -24,7 +24,7 @@
           <option value="inativa" {% if filtro_status == 'inativa' %}selected{% endif %}>Inativas</option>
         </select>
         <button type="submit" class="sr-only">Filtrar</button>
-        {% if filtro_q or filtro_status %}<a href="{% url 'core:unidade_list' %}" class="inline-flex min-h-11 items-center justify-center gap-1 rounded-xl border border-slate-200 px-4 text-sm font-bold text-slate-500 hover:bg-slate-50"><i class="ph ph-x" aria-hidden="true"></i>Limpar</a>{% endif %}
+        {% include 'partials/_limpar_filtros.html' with classe="inline-flex min-h-11 items-center justify-center gap-1 rounded-xl border border-slate-200 px-4 text-sm font-bold text-slate-500 hover:bg-slate-50" rotulo="Limpar" %}
       </form>
       <a href="{% url 'core:unidade_create' %}" class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#025c9f] px-5 text-sm font-black text-white shadow-sm transition-colors hover:bg-[#153e70]">
         <i class="ph ph-plus-circle text-lg" aria-hidden="true"></i>Adicionar Unidade

@@ -120,6 +120,8 @@ class PendenciaListView(LoginRequiredMixin, PerfilRequiredMixin, View):
     """
     allowed_profiles = ["COORDENADOR_UNIDADE", "DESUP"]
     template_name = "extra_curricular/pendencia_list.html"
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('q', 'semestre', 'status', 'justificativa', 'unidade_id', 'vinculo')
 
     def get(self, request):
         from apps.core.models import Unidade
@@ -1453,6 +1455,8 @@ class SupervisaoEstagioListView(LoginRequiredMixin, PerfilRequiredMixin, Templat
     """
     allowed_profiles = ["COORDENADOR_UNIDADE", "DESUP"]
     template_name = "extra_curricular/supervisao_estagio_list.html"
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('unidade_id',)
 
     def get_context_data(self, **kwargs):
         from decimal import Decimal

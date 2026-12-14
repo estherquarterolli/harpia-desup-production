@@ -98,6 +98,8 @@ class DashboardView(LoginRequiredMixin, TemplateView):
 
 class DashboardDesupView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
     template_name = 'dashboard/desup.html'
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('q', 'unidade_id', 'vinculo')
     allowed_profiles = ['DESUP']
 
     def get_context_data(self, **kwargs):
@@ -305,6 +307,8 @@ class DashboardProfessoresPartialView(LoginRequiredMixin, PerfilRequiredMixin, T
 
 class DashboardUnidadeView(LoginRequiredMixin, PerfilRequiredMixin, TemplateView):
     template_name = 'dashboard/unidade.html'
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('q',)
     allowed_profiles = ['COORDENADOR_UNIDADE']
 
     def get_context_data(self, **kwargs):
@@ -367,6 +371,8 @@ class UnidadeBaseView(LoginRequiredMixin, PerfilRequiredMixin):
 class UnidadeListView(UnidadeBaseView, ListView):
     model = Unidade
     template_name = 'core/unidade_list.html'
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('q', 'status')
     context_object_name = 'unidades'
     paginate_by = 18
 
@@ -783,6 +789,8 @@ class JanelaEntregaBaseView(LoginRequiredMixin, PerfilRequiredMixin):
 class JanelaEntregaListView(JanelaEntregaBaseView, ListView):
     model = JanelaEntrega
     template_name = 'core/janela_list.html'
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('q', 'status', 'unidade_id')
     context_object_name = 'janelas'
     paginate_by = 20
 
@@ -1043,6 +1051,8 @@ class RetornoOrigemMixin:
 
 class EquipeDiretivaDesupView(DesupPrioridade1Mixin, TemplateView):
     template_name = 'core/prioridade1/equipe_diretiva.html'
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('unidade_id',)
 
     def get_context_data(self, **kwargs):
         from django.core.paginator import Paginator
@@ -1432,6 +1442,8 @@ class OcupacaoEquipeDiretivaUpdateView(DesupPrioridade1Mixin, RetornoOrigemMixin
 
 class SolicitacaoProfessorExternoDesupView(DesupPrioridade1Mixin, TemplateView):
     template_name = 'core/prioridade1/solicitacoes_professor.html'
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('status', 'tipo', 'unidade_id', 'vinculo')
 
     def get_context_data(self, **kwargs):
         from django.core.paginator import Paginator
@@ -1663,6 +1675,8 @@ class SolicitacaoProfessorExternoRemoverView(DesupPrioridade1Mixin, View):
 
 class AlertasCargaDesupView(DesupPrioridade1Mixin, TemplateView):
     template_name = 'core/prioridade1/alertas_carga.html'
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('unidade_id', 'curso_id', 'semestre', 'turno', 'vinculo', 'status')
 
     def get_context_data(self, **kwargs):
         from django.utils import timezone
@@ -1998,6 +2012,8 @@ class EquipeDiretivaUnidadeView(UnidadePrioridade1Mixin, TemplateView):
     própria unidade, com alertas visuais de docentes alocados em sala de aula.
     """
     template_name = 'core/prioridade1/equipe_diretiva_unidade.html'
+    # Filtros que ficam salvos até o usuário clicar no X (apps/core/filtros_persistentes.py).
+    filtros_persistentes = ('q',)
 
     def get_template_names(self):
         if self.request.headers.get('HX-Request'):

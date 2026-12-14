@@ -1,0 +1,20 @@
+{% comment %}
+Botão X que remove os filtros salvos da tela (apps/core/filtros_persistentes.py).
+Fica dentro do <form> de filtros. Aparece quando há filtro aplicado e também
+enquanto o usuário digita/escolhe um filtro (script em base.html).
+
+Parâmetros opcionais:
+  classe        classes do link (padrão: botão branco com borda)
+  rotulo        texto ao lado do X (padrão: "Limpar filtros")
+  rotulo_classe classes do texto (ex.: "hidden sm:inline" para só o X no celular)
+{% endcomment %}
+{% if filtros_persistentes %}
+<a href="{{ filtros_persistentes.url_limpar }}"
+   data-limpar-filtros
+   data-campos="{{ filtros_persistentes.campos }}"
+   title="Remover filtros"
+   aria-label="Remover filtros"
+   class="{% if not filtros_persistentes.ativos %}hidden {% endif %}{{ classe|default:'inline-flex min-h-11 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-500 hover:bg-slate-50' }}">
+  <i class="ph ph-x" aria-hidden="true"></i><span{% if rotulo_classe %} class="{{ rotulo_classe }}"{% endif %}>{{ rotulo|default:"Limpar filtros" }}</span>
+</a>
+{% endif %}

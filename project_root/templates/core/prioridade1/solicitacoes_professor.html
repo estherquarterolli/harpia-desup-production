@@ -30,6 +30,7 @@
         {% for valor, rotulo in vinculos_empregaticios %}<option value="{{ valor }}" {% if filtro_vinculo == valor %}selected{% endif %}>{{ rotulo }}</option>{% endfor %}
       </select>
       <button type="submit" class="sr-only">Filtrar</button>
+      {% include 'partials/_limpar_filtros.html' %}
     </form>
 
     <div class="overflow-x-auto">
